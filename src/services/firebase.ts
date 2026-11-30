@@ -16,27 +16,31 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   getFirestore,
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
 import * as SQLite from 'expo-sqlite';
+import {
+  CalendarDuration,
+  Cycle,
+  DEFAULT_USER_SETTINGS,
+  Subscription,
+  UserSettings,
+  normalizeCalendarDuration,
+  normalizeHHMM,
+  normalizeUserSettings,
+} from '../types/subscription';
 
-export type Cycle = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
-
-export interface Subscription {
-  id: string;
-  userId: string;
-  name: string;
-  price: number;
-  cycle: Cycle;
-  renewalDate: string; // YYYY-MM-DD
-  noticeDays: number;
-  canceled: number; // 0 = active, 1 = canceled
-  notificationId: string | null;
-  calendarEventId: string | null;
-}
+export {
+  DEFAULT_USER_SETTINGS,
+  normalizeCalendarDuration,
+  normalizeHHMM,
+  normalizeUserSettings,
+};
+export type { CalendarDuration, Cycle, Subscription, UserSettings };
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -49,7 +53,6 @@ const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Persist Firebase Auth session using expo-sqlite (already built into the Dev APK)
 const authDb = SQLite.openDatabaseSync('alleabo_auth.db');
 authDb.execSync(`
   CREATE TABLE IF NOT EXISTS kv_store (
@@ -89,7 +92,6 @@ function createAuthInstance() {
         persistence: getRNPersistence(sqlitePersistenceStorage),
       });
     } catch {
-      // Already initialized during Fast Refresh
       return getAuth(app);
     }
   }
@@ -99,7 +101,6 @@ function createAuthInstance() {
 export const auth = createAuthInstance();
 export const firestore = getFirestore(app);
 
-// FR-01: Register + record GDPR consent timestamp
 export async function registerUser(email: string, password: string) {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   await setDoc(doc(firestore, 'users', cred.user.uid), {
@@ -107,27 +108,43 @@ export async function registerUser(email: string, password: string) {
     gdprConsentVersion: '1.0',
     gdprConsentAt: serverTimestamp(),
     createdAt: serverTimestamp(),
+    settings: DEFAULT_USER_SETTINGS,
   });
   return cred.user;
 }
 
-// FR-02: Login
 export async function loginUser(email: string, password: string) {
   const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
   return cred.user;
 }
 
-// FR-03: Password Reset
 export async function resetPassword(email: string) {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
-// Logout
 export async function logoutUser() {
   await signOut(auth);
 }
 
-// FR-29: Push single subscription to EU Firestore
+export async function fetchUserSettings(userId: string): Promise<UserSettings | null> {
+  const snap = await getDoc(doc(firestore, 'users', userId));
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  if (!data?.settings) return null;
+  return normalizeUserSettings(data.settings);
+}
+
+export async function saveUserSettings(userId: string, settings: UserSettings): Promise<void> {
+  await setDoc(
+    doc(firestore, 'users', userId),
+    {
+      settings,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
 export async function upsertCloudSubscription(sub: Subscription) {
   const user = auth.currentUser;
   if (!user) return;
@@ -136,8 +153,18 @@ export async function upsertCloudSubscription(sub: Subscription) {
     name: sub.name,
     price: sub.price,
     cycle: sub.cycle,
+    nextBillingDate: sub.nextBillingDate,
     renewalDate: sub.renewalDate,
+    minTermMonths: sub.minTermMonths,
     noticeDays: sub.noticeDays,
+    trackCancellation: sub.trackCancellation,
+    isTrial: sub.isTrial,
+    trialEndDate: sub.trialEndDate,
+    notificationsEnabled: sub.notificationsEnabled,
+    customReminderDate: sub.customReminderDate,
+    reminderTime: sub.reminderTime,
+    calendarTime: sub.calendarTime,
+    calendarDuration: sub.calendarDuration,
     canceled: sub.canceled,
     updatedAt: serverTimestamp(),
   });
@@ -149,19 +176,34 @@ export async function deleteCloudSubscription(subId: string) {
   await deleteDoc(doc(firestore, 'users', user.uid, 'subscriptions', subId));
 }
 
-// FR-29: Fetch all subscriptions for the logged-in user
 export async function fetchCloudSubscriptions(userId: string): Promise<Subscription[]> {
   const snap = await getDocs(collection(firestore, 'users', userId, 'subscriptions'));
-  return snap.docs.map((d) => {
-    const data = d.data();
+  return snap.docs.map((docSnap) => {
+    const data = docSnap.data();
+    const renewalDate = String(data.renewalDate ?? '');
     return {
-      id: d.id,
+      id: docSnap.id,
       userId,
       name: String(data.name ?? ''),
       price: Number(data.price ?? 0),
       cycle: (data.cycle as Cycle) ?? 'monthly',
-      renewalDate: String(data.renewalDate ?? ''),
+      nextBillingDate: String(data.nextBillingDate ?? renewalDate),
+      renewalDate,
+      minTermMonths:
+        data.minTermMonths === null || data.minTermMonths === undefined
+          ? null
+          : Number(data.minTermMonths),
       noticeDays: Number(data.noticeDays ?? 0),
+      trackCancellation:
+        data.trackCancellation === undefined ? 1 : Number(data.trackCancellation),
+      isTrial: Number(data.isTrial ?? 0),
+      trialEndDate: data.trialEndDate ? String(data.trialEndDate) : null,
+      notificationsEnabled:
+        data.notificationsEnabled === undefined ? 1 : Number(data.notificationsEnabled),
+      customReminderDate: data.customReminderDate ? String(data.customReminderDate) : null,
+      reminderTime: normalizeHHMM(data.reminderTime, DEFAULT_USER_SETTINGS.defaultReminderTime),
+      calendarTime: normalizeHHMM(data.calendarTime, DEFAULT_USER_SETTINGS.defaultCalendarTime),
+      calendarDuration: normalizeCalendarDuration(data.calendarDuration),
       canceled: Number(data.canceled ?? 0),
       notificationId: null,
       calendarEventId: null,
@@ -169,7 +211,6 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
   });
 }
 
-// FR-04 + GDPR Art. 17: Re-authenticate and permanently delete all user data + account
 export async function deleteAccountCompletely(user: User, currentPassword: string) {
   if (!user.email) throw new Error('Account has no email address.');
 
@@ -177,7 +218,7 @@ export async function deleteAccountCompletely(user: User, currentPassword: strin
   await reauthenticateWithCredential(user, credential);
 
   const subSnap = await getDocs(collection(firestore, 'users', user.uid, 'subscriptions'));
-  await Promise.all(subSnap.docs.map((d) => deleteDoc(d.ref)));
+  await Promise.all(subSnap.docs.map((docSnap) => deleteDoc(docSnap.ref)));
   await deleteDoc(doc(firestore, 'users', user.uid));
   await deleteUser(user);
 }
