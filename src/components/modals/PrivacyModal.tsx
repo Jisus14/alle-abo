@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { PRIVACY_POLICY_TEXT } from '../privacyPolicy';
+import { PRIVACY_POLICY_TEXT } from '../../constants/privacyPolicy';
 
 interface Props {
   visible: boolean;

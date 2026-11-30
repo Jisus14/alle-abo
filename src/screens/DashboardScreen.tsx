@@ -1,207 +1,173 @@
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
-  FlatList,
+  SectionList,
   Share,
   StyleSheet,
-  Switch,
   Text,
-  TextInput,
   TouchableOpacity,
-  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import * as Crypto from 'expo-crypto';
 import { User } from 'firebase/auth';
 import {
-  Cycle,
+  DEFAULT_USER_SETTINGS,
   Subscription,
-  deleteAccountCompletely,
-  deleteCloudSubscription,
-  fetchCloudSubscriptions,
+  UserSettings,
   logoutUser,
-  upsertCloudSubscription,
-} from '../firebase';
+} from '../services/firebase';
+import { getLocalSubscriptions, getLocalUserSettings } from '../services/localDb';
+import { scheduleTestNotification, setupNotifications } from '../services/notifications';
 import {
-  daysUntil,
-  defaultRenewalDate,
-  getDeadlineDate,
-  getMonthlyCost,
-  mapFirebaseError,
-} from '../utils/subscriptionMath';
+  deleteSubscriptionCompletely,
+  eraseUserAccountAndLocalData,
+  saveSubscriptionWithAlerts,
+  syncUserDataFromCloud,
+  toggleSubscriptionCanceledState,
+  toggleSubscriptionNotifications,
+  updateUserSettingsAndReminders,
+} from '../services/subscriptionActions';
+import { buildSubscriptionsCsv } from '../utils/subscriptionCsv';
+import { mapFirebaseError } from '../utils/subscriptionMath';
+import { summarizeSubscriptions } from '../utils/subscriptionSummary';
+import { CostSummaryCards } from '../components/dashboard/CostSummaryCards';
+import { DashboardHeader } from '../components/dashboard/DashboardHeader';
+import { SubscriptionCard } from '../components/dashboard/SubscriptionCard';
+import { AccountModal } from '../components/modals/AccountModal';
+import { SettingsModal } from '../components/modals/SettingsModal';
 import {
-  clearLocalSubscriptionsForUser,
-  deleteLocalSubscription,
-  getLocalSubscriptions,
-  setLocalSubscriptionCanceled,
-  upsertLocalSubscription,
-} from '../services/localDb';
-import { deleteCalendarEvent, injectCalendarEvent } from '../services/calendar';
-import {
-  cancelScheduledNotification,
-  scheduleDeadlineNotification,
-  scheduleTestNotification,
-  setupNotifications,
-} from '../services/notifications';
-import { DatePickerModal } from '../components/DatePickerModal';
-import { AccountModal } from '../components/AccountModal';
+  SubscriptionFormModal,
+  SubscriptionFormValues,
+} from '../components/subscriptionForm/SubscriptionFormModal';
 
 interface Props {
   user: User;
+  focusSubscriptionId?: string | null;
+  onClearFocusSubscription?: () => void;
   onOpenPrivacy: () => void;
 }
 
-export function DashboardScreen({ user, onOpenPrivacy }: Props) {
+export function DashboardScreen({
+  user,
+  focusSubscriptionId,
+  onClearFocusSubscription,
+  onOpenPrivacy,
+}: Props) {
   const [subs, setSubs] = useState<Subscription[]>([]);
-  const [name, setName] = useState('');
-  const [price, setPrice] = useState('');
-  const [cycle, setCycle] = useState<Cycle>('monthly');
-  const [renewalDate, setRenewalDate] = useState(defaultRenewalDate());
-  const [noticeDays, setNoticeDays] = useState('14');
-  const [syncCalendar, setSyncCalendar] = useState(true);
-  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [formVisible, setFormVisible] = useState(false);
+  const [editingSub, setEditingSub] = useState<Subscription | null>(null);
+  const [savingForm, setSavingForm] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [syncNote, setSyncNote] = useState('');
 
   useEffect(() => {
-    loadLocalSubscriptions();
-    syncFromCloud();
+    const localSettings = getLocalUserSettings(user.uid);
+    setSettings(localSettings);
+    setSubs(getLocalSubscriptions(user.uid));
     setupNotifications();
+    setSyncNote('Syncing...');
+
+    syncUserDataFromCloud(user.uid, localSettings).then((result) => {
+      setSettings(result.settings);
+      setSubs(result.subscriptions);
+      setSyncNote(result.syncNote);
+    });
   }, [user.uid]);
 
-  function loadLocalSubscriptions() {
-    setSubs(getLocalSubscriptions(user.uid));
+  useEffect(() => {
+    if (!focusSubscriptionId) return;
+    const match = subs.find((item) => item.id === focusSubscriptionId);
+    if (match) {
+      setEditingSub(match);
+      setFormVisible(true);
+      onClearFocusSubscription?.();
+    }
+  }, [focusSubscriptionId, subs, onClearFocusSubscription]);
+
+  function openAddModal() {
+    setEditingSub(null);
+    setFormVisible(true);
   }
 
-  async function syncFromCloud() {
-    try {
-      setSyncNote('Syncing...');
-      const cloudSubs = await fetchCloudSubscriptions(user.uid);
-      const localMap = new Map(getLocalSubscriptions(user.uid).map((r) => [r.id, r]));
-
-      for (const item of cloudSubs) {
-        const existing = localMap.get(item.id);
-        upsertLocalSubscription({
-          ...item,
-          userId: user.uid,
-          notificationId: existing?.notificationId ?? null,
-          calendarEventId: existing?.calendarEventId ?? null,
-        });
-      }
-      loadLocalSubscriptions();
-      setSyncNote('Synced (EU Cloud)');
-    } catch {
-      setSyncNote('Offline Mode (Cached)');
-    }
+  function openEditModal(sub: Subscription) {
+    setEditingSub(sub);
+    setFormVisible(true);
   }
 
-  async function addSubscription() {
-    const parsedPrice = parseFloat(price.replace(',', '.'));
-    const parsedNotice = parseInt(noticeDays, 10) || 0;
-
-    if (!name.trim() || isNaN(parsedPrice) || parsedPrice <= 0) {
-      Alert.alert('Invalid input', 'Enter a subscription name and valid price in €.');
-      return;
-    }
-
-    const deadline = getDeadlineDate(renewalDate, parsedNotice);
-    if (isNaN(deadline.getTime())) {
-      Alert.alert('Invalid date', 'Select a valid renewal date.');
-      return;
-    }
-
-    const notificationId = await scheduleDeadlineNotification(name.trim(), deadline);
-    const calendarEventId = syncCalendar
-      ? await injectCalendarEvent(name.trim(), deadline, parsedPrice)
-      : null;
-
-    const newSub: Subscription = {
-      id: Crypto.randomUUID(),
-      userId: user.uid,
-      name: name.trim(),
-      price: parsedPrice,
-      cycle,
-      renewalDate,
-      noticeDays: parsedNotice,
-      canceled: 0,
-      notificationId,
-      calendarEventId,
-    };
-
-    upsertLocalSubscription(newSub);
-    setName('');
-    setPrice('');
-    loadLocalSubscriptions();
-
+  async function handleSaveSubscription(
+    values: SubscriptionFormValues,
+    existing: Subscription | null
+  ) {
+    setSavingForm(true);
     try {
-      await upsertCloudSubscription(newSub);
-      setSyncNote('Synced (EU Cloud)');
-    } catch {
-      setSyncNote('Saved Locally (Offline)');
+      const result = await saveSubscriptionWithAlerts(user.uid, values, existing, settings);
+      setSubs(result.subscriptions);
+      setSyncNote(result.syncNote);
+      setFormVisible(false);
+      setEditingSub(null);
+    } finally {
+      setSavingForm(false);
     }
   }
 
-  async function toggleCanceled(sub: Subscription) {
-    const nextCanceled = sub.canceled ? 0 : 1;
-    let updatedSub: Subscription = { ...sub, canceled: nextCanceled };
-
-    if (nextCanceled === 1) {
-      await cancelScheduledNotification(sub.notificationId);
-      await deleteCalendarEvent(sub.calendarEventId);
-      updatedSub = { ...updatedSub, notificationId: null, calendarEventId: null };
-    }
-
-    setLocalSubscriptionCanceled(sub.id, nextCanceled);
-    loadLocalSubscriptions();
-
-    try {
-      await upsertCloudSubscription(updatedSub);
-    } catch {
-      setSyncNote('Saved Locally (Offline)');
-    }
+  async function handleToggleSubNotifications(sub: Subscription) {
+    const result = await toggleSubscriptionNotifications(user.uid, sub, settings);
+    setSubs(result.subscriptions);
+    setSyncNote(result.syncNote);
   }
 
-  async function removeSubscription(sub: Subscription) {
-    await cancelScheduledNotification(sub.notificationId);
-    await deleteCalendarEvent(sub.calendarEventId);
-    deleteLocalSubscription(sub.id);
-    loadLocalSubscriptions();
+  async function handleToggleCanceled(sub: Subscription) {
+    const result = await toggleSubscriptionCanceledState(user.uid, sub, settings);
+    setSubs(result.subscriptions);
+    if (result.syncNote) setSyncNote(result.syncNote);
+  }
 
+  async function handleDeleteSubscription(sub: Subscription) {
+    const result = await deleteSubscriptionCompletely(user.uid, sub);
+    setSubs(result.subscriptions);
+    if (result.syncNote) setSyncNote(result.syncNote);
+  }
+
+  async function handleSaveSettings(nextSettings: UserSettings) {
+    setSavingSettings(true);
     try {
-      await deleteCloudSubscription(sub.id);
-    } catch {
-      setSyncNote('Deleted Locally (Offline)');
+      setSettings(nextSettings);
+      const result = await updateUserSettingsAndReminders(user.uid, nextSettings);
+      setSubs(result.subscriptions);
+      setSyncNote(result.syncNote);
+      setSettingsModalOpen(false);
+    } finally {
+      setSavingSettings(false);
     }
   }
 
   async function handleExportCsv() {
-    const header = 'Name,Price_EUR,Cycle,RenewalDate,NoticeDays,Status';
-    const lines = subs.map((s) => {
-      const safeName = `"${s.name.replace(/"/g, '""')}"`;
-      const status = s.canceled ? 'Canceled' : 'Active';
-      return `${safeName},${s.price.toFixed(2)},${s.cycle},${s.renewalDate},${s.noticeDays},${status}`;
+    await Share.share({
+      title: 'alle-abo-export.csv',
+      message: buildSubscriptionsCsv(subs),
     });
-    const csv = [header, ...lines].join('\n');
-    await Share.share({ title: 'alle-abo-export.csv', message: csv });
   }
 
   async function handleDeleteAccount(password: string) {
     if (password.length < 6) {
-      Alert.alert('Password Required', 'Enter your current password to confirm permanent deletion.');
+      Alert.alert(
+        'Password Required',
+        'Enter your current password to confirm permanent deletion.'
+      );
       return;
     }
     setDeleting(true);
     try {
-      for (const s of subs) {
-        await cancelScheduledNotification(s.notificationId);
-        await deleteCalendarEvent(s.calendarEventId);
-      }
-      await deleteAccountCompletely(user, password);
-      clearLocalSubscriptionsForUser(user.uid);
+      await eraseUserAccountAndLocalData(user, password, subs);
       setAccountModalOpen(false);
-      Alert.alert('Account Deleted', 'Your account and all stored data have been permanently erased.');
+      Alert.alert(
+        'Account Deleted',
+        'Your account and all stored data have been permanently erased.'
+      );
     } catch (err) {
       Alert.alert('Deletion Failed', mapFirebaseError(err));
     } finally {
@@ -209,149 +175,74 @@ export function DashboardScreen({ user, onOpenPrivacy }: Props) {
     }
   }
 
-  const activeSubs = subs.filter((s) => s.canceled === 0);
-  const totalMonthly = activeSubs.reduce((sum, s) => sum + getMonthlyCost(s.price, s.cycle), 0);
-  const totalYearly = totalMonthly * 12;
+  const summary = summarizeSubscriptions(subs);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
       <StatusBar style="light" />
 
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Alle Abo</Text>
-          <Text style={styles.syncBadge}>{syncNote || user.email}</Text>
-        </View>
-        <View style={styles.headerBtns}>
-          <TouchableOpacity style={styles.testBtn} onPress={scheduleTestNotification}>
-            <Text style={styles.testBtnText}>Test 5s</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.accountBtn} onPress={() => setAccountModalOpen(true)}>
-            <Text style={styles.testBtnText}>Account</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <DashboardHeader
+        subtitle={syncNote || user.email || ''}
+        remindersPaused={!settings.notificationsEnabled}
+        onPressSettings={() => setSettingsModalOpen(true)}
+        onPressAccount={() => setAccountModalOpen(true)}
+      />
 
-      <View style={styles.summaryRow}>
-        <View style={styles.summaryBox}>
-          <Text style={styles.summaryLabel}>Monthly Total</Text>
-          <Text style={styles.summaryValue}>€{totalMonthly.toFixed(2)}</Text>
-        </View>
-        <View style={styles.summaryBox}>
-          <Text style={styles.summaryLabel}>Annual Total</Text>
-          <Text style={styles.summaryValue}>€{totalYearly.toFixed(2)}</Text>
-        </View>
-      </View>
+      <CostSummaryCards
+        totalMonthly={summary.totalMonthly}
+        totalYearly={summary.totalYearly}
+        activeTrialCount={summary.activeTrialCount}
+        trialPotentialMonthly={summary.trialPotentialMonthly}
+      />
 
-      <View style={styles.form}>
-        <View style={styles.row}>
-          <TextInput
-            style={[styles.input, { flex: 2 }]}
-            placeholder="Name (e.g. Spotify)"
-            placeholderTextColor="#888"
-            value={name}
-            onChangeText={setName}
-          />
-          <TextInput
-            style={[styles.input, { flex: 1 }]}
-            placeholder="Price €"
-            placeholderTextColor="#888"
-            keyboardType="decimal-pad"
-            value={price}
-            onChangeText={setPrice}
-          />
-        </View>
+      <TouchableOpacity style={styles.addBtn} onPress={openAddModal}>
+        <Text style={styles.addBtnText}>+ Add Subscription</Text>
+      </TouchableOpacity>
 
-        <View style={styles.cycleRow}>
-          {(['weekly', 'monthly', 'quarterly', 'yearly'] as Cycle[]).map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.chip, cycle === c && styles.chipActive]}
-              onPress={() => setCycle(c)}
-            >
-              <Text style={[styles.chipText, cycle === c && styles.chipTextActive]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.row}>
-          <TouchableOpacity
-            style={[styles.input, styles.dateBtn, { flex: 1.5 }]}
-            onPress={() => setDatePickerOpen(true)}
-          >
-            <Text style={styles.dateBtnText}>Renewal: {renewalDate}</Text>
-          </TouchableOpacity>
-          <TextInput
-            style={[styles.input, { flex: 1 }]}
-            placeholder="Notice days"
-            placeholderTextColor="#888"
-            keyboardType="number-pad"
-            value={noticeDays}
-            onChangeText={setNoticeDays}
-          />
-        </View>
-
-        <View style={styles.switchRow}>
-          <Text style={styles.switchLabel}>Inject deadline into device calendar</Text>
-          <Switch value={syncCalendar} onValueChange={setSyncCalendar} />
-        </View>
-
-        <TouchableOpacity style={styles.addBtn} onPress={addSubscription}>
-          <Text style={styles.addBtnText}>+ Add Subscription</Text>
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        data={subs}
+      <SectionList
+        sections={summary.sections}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: 32 }}
-        ListEmptyComponent={<Text style={styles.empty}>No subscriptions yet.</Text>}
-        renderItem={({ item }) => {
-          const deadline = getDeadlineDate(item.renewalDate, item.noticeDays);
-          const remaining = daysUntil(deadline);
-          const isUrgent = item.canceled === 0 && remaining <= 14;
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <Text style={styles.empty}>
+            No subscriptions yet. Tap &quot;+ Add Subscription&quot; to add your first one.
+          </Text>
+        }
+        renderSectionHeader={({ section }) => (
+          <Text style={styles.sectionHeader}>{section.title}</Text>
+        )}
+        renderItem={({ item }) => (
+          <SubscriptionCard
+            subscription={item}
+            settings={settings}
+            onPressCard={openEditModal}
+            onToggleNotifications={handleToggleSubNotifications}
+            onToggleCanceled={handleToggleCanceled}
+            onDelete={handleDeleteSubscription}
+          />
+        )}
+      />
 
-          return (
-            <View
-              style={[
-                styles.card,
-                isUrgent && styles.cardUrgent,
-                item.canceled === 1 && styles.cardCanceled,
-              ]}
-            >
-              <View style={styles.cardTop}>
-                <Text style={styles.cardName}>
-                  {item.name} {item.canceled === 1 ? '(Canceled)' : ''}
-                </Text>
-                <Text style={styles.cardPrice}>
-                  €{item.price.toFixed(2)} / {item.cycle}
-                </Text>
-              </View>
-              <Text style={styles.cardMeta}>
-                Cancel by: {deadline.toISOString().split('T')[0]} ({remaining}d)
-                {item.calendarEventId ? ' • In Calendar' : ''}
-              </Text>
-              <View style={styles.cardActions}>
-                <TouchableOpacity onPress={() => toggleCanceled(item)}>
-                  <Text style={styles.actionLink}>
-                    {item.canceled === 1 ? 'Reactivate' : 'Mark Canceled'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => removeSubscription(item)}>
-                  <Text style={[styles.actionLink, { color: '#ef4444' }]}>Delete</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          );
+      <SubscriptionFormModal
+        visible={formVisible}
+        initialSubscription={editingSub}
+        settings={settings}
+        saving={savingForm}
+        onSave={handleSaveSubscription}
+        onClose={() => {
+          setFormVisible(false);
+          setEditingSub(null);
         }}
       />
 
-      <DatePickerModal
-        visible={datePickerOpen}
-        value={renewalDate}
-        title="Select Renewal Date"
-        onSelect={setRenewalDate}
-        onClose={() => setDatePickerOpen(false)}
+      <SettingsModal
+        visible={settingsModalOpen}
+        settings={settings}
+        saving={savingSettings}
+        onSave={handleSaveSettings}
+        onTestNotification={scheduleTestNotification}
+        onClose={() => setSettingsModalOpen(false)}
       />
 
       <AccountModal
@@ -370,46 +261,23 @@ export function DashboardScreen({ user, onOpenPrivacy }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0f172a', paddingHorizontal: 16, paddingTop: 12 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  headerBtns: { flexDirection: 'row', gap: 8 },
-  title: { fontSize: 26, fontWeight: '700', color: '#f8fafc' },
-  syncBadge: { color: '#94a3b8', fontSize: 11, marginTop: 2 },
-  testBtn: { backgroundColor: '#2563eb', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8 },
-  accountBtn: { backgroundColor: '#334155', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8 },
-  testBtnText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  summaryBox: { flex: 1, backgroundColor: '#1e293b', padding: 12, borderRadius: 10 },
-  summaryLabel: { color: '#94a3b8', fontSize: 12 },
-  summaryValue: { color: '#38bdf8', fontSize: 20, fontWeight: '700', marginTop: 2 },
-  form: { backgroundColor: '#1e293b', padding: 12, borderRadius: 12, marginBottom: 14, gap: 8 },
-  row: { flexDirection: 'row', gap: 8 },
-  input: { backgroundColor: '#0f172a', color: '#f8fafc', padding: 10, borderRadius: 8, fontSize: 14 },
-  dateBtn: { justifyContent: 'center' },
-  dateBtnText: { color: '#f8fafc', fontSize: 14 },
-  cycleRow: { flexDirection: 'row', gap: 6 },
-  chip: { flex: 1, paddingVertical: 6, borderRadius: 6, backgroundColor: '#334155', alignItems: 'center' },
-  chipActive: { backgroundColor: '#38bdf8' },
-  chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#0f172a' },
-  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  switchLabel: { color: '#cbd5e1', fontSize: 13 },
-  addBtn: { backgroundColor: '#22c55e', padding: 12, borderRadius: 8, alignItems: 'center' },
-  addBtnText: { color: '#052e16', fontWeight: '700', fontSize: 15 },
-  empty: { color: '#64748b', textAlign: 'center', marginTop: 24 },
-  card: {
-    backgroundColor: '#1e293b',
-    padding: 12,
+  addBtn: {
+    backgroundColor: '#22c55e',
+    padding: 13,
     borderRadius: 10,
-    marginBottom: 10,
-    borderLeftWidth: 4,
-    borderLeftColor: '#38bdf8',
+    alignItems: 'center',
+    marginBottom: 12,
   },
-  cardUrgent: { borderLeftColor: '#ef4444' },
-  cardCanceled: { opacity: 0.55, borderLeftColor: '#64748b' },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  cardName: { color: '#f8fafc', fontSize: 16, fontWeight: '700' },
-  cardPrice: { color: '#38bdf8', fontSize: 15, fontWeight: '600' },
-  cardMeta: { color: '#94a3b8', fontSize: 12, marginBottom: 8 },
-  cardActions: { flexDirection: 'row', gap: 18 },
-  actionLink: { color: '#60a5fa', fontSize: 13, fontWeight: '600' },
+  addBtnText: { color: '#052e16', fontWeight: '700', fontSize: 15 },
+  listContent: { paddingBottom: 32 },
+  sectionHeader: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  empty: { color: '#94a3b8', textAlign: 'center', marginTop: 32, lineHeight: 20 },
 });

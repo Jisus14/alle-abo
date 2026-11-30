@@ -3,20 +3,25 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { User, onAuthStateChanged } from 'firebase/auth';
-import { auth } from './src/firebase';
+import { auth } from './src/services/firebase';
 import { configureNotificationHandler } from './src/services/notifications';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
-import { PrivacyModal } from './src/components/PrivacyModal';
-import { ActiveAlert, FullScreenAlertModal } from './src/components/FullScreenAlertModal';
+import { PrivacyModal } from './src/components/modals/PrivacyModal';
+import { ActiveAlert, FullScreenAlertModal } from './src/components/modals/FullScreenAlertModal';
 
 configureNotificationHandler();
+
+function extractSubscriptionId(data: Record<string, unknown> | undefined): string | undefined {
+  return typeof data?.subscriptionId === 'string' ? data.subscriptionId : undefined;
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [privacyVisible, setPrivacyVisible] = useState(false);
   const [activeAlert, setActiveAlert] = useState<ActiveAlert | null>(null);
+  const [focusSubscriptionId, setFocusSubscriptionId] = useState<string | null>(null);
   const lastHandledNotificationId = useRef<string | null>(null);
   const lastResponse = Notifications.useLastNotificationResponse();
 
@@ -31,9 +36,11 @@ export default function App() {
   useEffect(() => {
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
       lastHandledNotificationId.current = notification.request.identifier;
+      const content = notification.request.content;
       setActiveAlert({
-        title: notification.request.content.title ?? 'Subscription Reminder',
-        body: notification.request.content.body ?? '',
+        title: content.title ?? 'Subscription Reminder',
+        body: content.body ?? '',
+        subscriptionId: extractSubscriptionId(content.data as Record<string, unknown> | undefined),
       });
     });
 
@@ -41,9 +48,11 @@ export default function App() {
       const id = response.notification.request.identifier;
       if (lastHandledNotificationId.current === id) return;
       lastHandledNotificationId.current = id;
+      const content = response.notification.request.content;
       setActiveAlert({
-        title: response.notification.request.content.title ?? 'Subscription Reminder',
-        body: response.notification.request.content.body ?? '',
+        title: content.title ?? 'Subscription Reminder',
+        body: content.body ?? '',
+        subscriptionId: extractSubscriptionId(content.data as Record<string, unknown> | undefined),
       });
     });
 
@@ -58,9 +67,11 @@ export default function App() {
     const id = lastResponse.notification.request.identifier;
     if (lastHandledNotificationId.current === id) return;
     lastHandledNotificationId.current = id;
+    const content = lastResponse.notification.request.content;
     setActiveAlert({
-      title: lastResponse.notification.request.content.title ?? 'Subscription Reminder',
-      body: lastResponse.notification.request.content.body ?? '',
+      title: content.title ?? 'Subscription Reminder',
+      body: content.body ?? '',
+      subscriptionId: extractSubscriptionId(content.data as Record<string, unknown> | undefined),
     });
   }, [lastResponse]);
 
@@ -71,18 +82,26 @@ export default function App() {
           <ActivityIndicator size="large" color="#38bdf8" />
         </View>
       ) : user ? (
-        <DashboardScreen user={user} onOpenPrivacy={() => setPrivacyVisible(true)} />
+        <DashboardScreen
+          user={user}
+          focusSubscriptionId={focusSubscriptionId}
+          onClearFocusSubscription={() => setFocusSubscriptionId(null)}
+          onOpenPrivacy={() => setPrivacyVisible(true)}
+        />
       ) : (
         <AuthScreen onOpenPrivacy={() => setPrivacyVisible(true)} />
       )}
       <PrivacyModal visible={privacyVisible} onClose={() => setPrivacyVisible(false)} />
       <FullScreenAlertModal
         alert={activeAlert}
-        onDismiss={() => {
+        onDismiss={(subscriptionId) => {
           if (lastHandledNotificationId.current) {
             Notifications.dismissNotificationAsync(lastHandledNotificationId.current);
           }
           setActiveAlert(null);
+          if (subscriptionId) {
+            setFocusSubscriptionId(subscriptionId);
+          }
         }}
       />
     </SafeAreaProvider>
