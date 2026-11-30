@@ -1,0 +1,27 @@
+import type { Subscription } from '../types/subscription';
+import { hasCancellationTracking } from './subscriptionMath';
+
+export function buildSubscriptionsCsv(subscriptions: Subscription[]): string {
+  const header =
+    'Name,Price_EUR,Cycle,NextBillingDate,RenewalDate,MinTermMonths,TrackCancellation,NoticeDays,IsTrial,TrialEndDate,ReminderTime,Status';
+  const lines = subscriptions.map((subscription) => {
+    const escapedName = `"${subscription.name.replace(/"/g, '""')}"`;
+    const status = subscription.canceled ? 'Canceled' : 'Active';
+    const tracking = hasCancellationTracking(subscription);
+    return [
+      escapedName,
+      subscription.price.toFixed(2),
+      subscription.cycle,
+      subscription.nextBillingDate,
+      tracking ? subscription.renewalDate : '',
+      subscription.minTermMonths ?? '',
+      tracking ? 'Yes' : 'No',
+      tracking ? subscription.noticeDays : '',
+      subscription.isTrial ? 'Yes' : 'No',
+      subscription.trialEndDate ?? '',
+      tracking ? subscription.reminderTime : '',
+      status,
+    ].join(',');
+  });
+  return [header, ...lines].join('\n');
+}

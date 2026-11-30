@@ -1,10 +1,54 @@
 import { Alert, Platform } from 'react-native';
 import * as Calendar from 'expo-calendar';
+import type { CalendarDuration } from '../types/subscription';
+import { addDaysYMD, parseLocalDateTime } from '../utils/subscriptionMath';
 
-export async function injectCalendarEvent(
-  subName: string,
-  deadline: Date,
-  subPrice: number
+export interface CalendarEventInput {
+  subName: string;
+  subPrice: number;
+  eventDateYMD: string;
+  startTime: string;
+  durationMins: CalendarDuration;
+  isTrial: boolean;
+  trialEndDate: string | null;
+  renewalDate: string;
+}
+
+function buildEventPayload(input: CalendarEventInput) {
+  const title = input.isTrial
+    ? `Cancel ${input.subName} Free Trial (€${input.subPrice.toFixed(2)})`
+    : `Cancel ${input.subName} (€${input.subPrice.toFixed(2)})`;
+
+  const notes =
+    input.isTrial && input.trialEndDate
+      ? `Free trial ends and charges €${input.subPrice.toFixed(2)} on ${input.trialEndDate}. Added by Alle Abo.`
+      : `Contract renews on ${input.renewalDate}. Added by Alle Abo.`;
+
+  if (input.durationMins === 0) {
+    const startDate = parseLocalDateTime(input.eventDateYMD, '00:00');
+    const endDate = parseLocalDateTime(addDaysYMD(input.eventDateYMD, 1), '00:00');
+    return { title, startDate, endDate, allDay: true, notes };
+  }
+
+  const startDate = parseLocalDateTime(input.eventDateYMD, input.startTime);
+  const endDate = new Date(startDate.getTime() + input.durationMins * 60 * 1000);
+  return { title, startDate, endDate, allDay: false, notes };
+}
+
+async function resolveTargetCalendar(): Promise<Calendar.ExpoCalendar | undefined> {
+  if (Platform.OS === 'ios') {
+    return Calendar.getDefaultCalendarSync();
+  }
+  const calendars = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
+  return (
+    calendars.find((c) => c.allowsModifications && c.isPrimary) ??
+    calendars.find((c) => c.allowsModifications)
+  );
+}
+
+export async function upsertCalendarEvent(
+  existingEventId: string | null,
+  input: CalendarEventInput
 ): Promise<string | null> {
   try {
     const { status } = await Calendar.requestCalendarPermissions();
@@ -13,32 +57,30 @@ export async function injectCalendarEvent(
       return null;
     }
 
-    let targetCalendar: Calendar.ExpoCalendar | undefined;
-    if (Platform.OS === 'ios') {
-      targetCalendar = Calendar.getDefaultCalendarSync();
-    } else {
-      const calendars = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
-      targetCalendar =
-        calendars.find((c) => c.allowsModifications && c.isPrimary) ??
-        calendars.find((c) => c.allowsModifications);
+    const payload = buildEventPayload(input);
+    if (isNaN(payload.startDate.getTime()) || isNaN(payload.endDate.getTime())) {
+      return existingEventId;
     }
 
+    if (existingEventId) {
+      try {
+        const existing = await Calendar.ExpoCalendarEvent.get(existingEventId);
+        await existing.update(payload);
+        return existingEventId;
+      } catch {}
+    }
+
+    const targetCalendar = await resolveTargetCalendar();
     if (!targetCalendar) {
       Alert.alert('No writable calendar', 'Could not find a local or Google calendar to write to.');
       return null;
     }
 
-    const endDate = new Date(deadline.getTime() + 60 * 60 * 1000);
-    const event = await targetCalendar.createEvent({
-      title: `Cancel ${subName} (€${subPrice.toFixed(2)})`,
-      startDate: deadline,
-      endDate,
-      notes: 'Automatically added by Alle Abo.',
-    });
+    const event = await targetCalendar.createEvent(payload);
     return event.id;
   } catch (err) {
     Alert.alert('Calendar Error', String(err));
-    return null;
+    return existingEventId;
   }
 }
 
