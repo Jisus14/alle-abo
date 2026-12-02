@@ -1,3 +1,5 @@
+// Root entry: manages auth routing, privacy modal, and full-screen reminder alerts.
+
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -22,6 +24,7 @@ export default function App() {
   const [privacyVisible, setPrivacyVisible] = useState(false);
   const [activeAlert, setActiveAlert] = useState<ActiveAlert | null>(null);
   const [focusSubscriptionId, setFocusSubscriptionId] = useState<string | null>(null);
+  // Remember the last handled alert id so foreground and tap listeners don't open the modal twice
   const lastHandledNotificationId = useRef<string | null>(null);
   const lastResponse = Notifications.useLastNotificationResponse();
 
@@ -62,6 +65,7 @@ export default function App() {
     };
   }, []);
 
+  // Catch notifications that launched the app from a killed state
   useEffect(() => {
     if (!lastResponse) return;
     const id = lastResponse.notification.request.identifier;
@@ -100,6 +104,7 @@ export default function App() {
           }
           setActiveAlert(null);
           if (subscriptionId) {
+            // Jump straight to editing the sub that triggered this reminder
             setFocusSubscriptionId(subscriptionId);
           }
         }}

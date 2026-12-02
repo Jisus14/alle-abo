@@ -1,3 +1,5 @@
+// Build a CSV export of all subscriptions; leave cancel fields blank for tracker-only subs.
+
 import type { Subscription } from '../types/subscription';
 import { hasCancellationTracking } from './subscriptionMath';
 
@@ -5,6 +7,7 @@ export function buildSubscriptionsCsv(subscriptions: Subscription[]): string {
   const header =
     'Name,Price_EUR,Cycle,NextBillingDate,RenewalDate,MinTermMonths,TrackCancellation,NoticeDays,IsTrial,TrialEndDate,ReminderTime,Status';
   const lines = subscriptions.map((subscription) => {
+    // Escape quotes inside subscription names so CSV columns stay intact
     const escapedName = `"${subscription.name.replace(/"/g, '""')}"`;
     const status = subscription.canceled ? 'Canceled' : 'Active';
     const tracking = hasCancellationTracking(subscription);

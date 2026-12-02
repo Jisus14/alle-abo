@@ -1,3 +1,5 @@
+// Draft builders, validation, and toggle state helpers for the subscription form modal.
+
 import type {
   CalendarDuration,
   Cycle,
@@ -65,6 +67,7 @@ export const CALENDAR_DURATION_OPTIONS: { value: CalendarDuration; label: string
   { value: 0, label: 'All-day' },
 ];
 
+// Populate the form from an existing sub when editing, or fall back to user settings defaults
 export function buildInitialSubscriptionFormDraft(
   initialSubscription: Subscription | null,
   settings: UserSettings
@@ -128,6 +131,7 @@ export function validateSubscriptionFormDraft(
   draft: SubscriptionFormDraft
 ): SubscriptionValidationResult {
   const trimmedName = draft.name.trim();
+  // Support comma decimals like "9,99" from German/European keyboards
   const parsedPrice = parseFloat(draft.price.replace(',', '.'));
   const trimmedMinTerm = draft.minTermMonths.trim();
   const parsedMinTerm = trimmedMinTerm === '' ? null : parseInt(trimmedMinTerm, 10);
@@ -142,6 +146,7 @@ export function validateSubscriptionFormDraft(
     };
   }
 
+  // Free trials can have a 0 post-trial price; regular subs must be greater than 0
   if (isNaN(parsedPrice) || (draft.isTrial ? parsedPrice < 0 : parsedPrice <= 0)) {
     return {
       ok: false,
@@ -213,6 +218,7 @@ export function validateSubscriptionFormDraft(
   };
 }
 
+// Adjust default notice period and reminder preview when switching free trial on or off
 export function applyTrialToggleToDraft(
   prev: SubscriptionFormDraft,
   nextIsTrial: boolean,
@@ -257,6 +263,7 @@ export function applyTrackCancellationToggleToDraft(
   };
 }
 
+// Keep nextBillingDate and renewalDate linked until the user edits them separately
 export function applyPickedDateToDraft(
   prev: SubscriptionFormDraft,
   field: SubscriptionDateField | null,

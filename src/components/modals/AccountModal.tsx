@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SpringModal } from './SpringModal';
 
 interface Props {
   visible: boolean;
@@ -23,6 +24,7 @@ export function AccountModal({
   onClose,
 }: Props) {
   const [deletePassword, setDeletePassword] = useState('');
+  const openPrivacyAfterExitRef = useRef(false);
 
   function handleClose() {
     setDeletePassword('');
@@ -30,19 +32,27 @@ export function AccountModal({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>Account & GDPR</Text>
-          <Text style={styles.email}>{email}</Text>
+    <SpringModal
+      visible={visible}
+      onRequestClose={handleClose}
+      onExited={() => {
+        if (openPrivacyAfterExitRef.current) {
+          openPrivacyAfterExitRef.current = false;
+          onOpenPrivacy();
+        }
+      }}
+      cardStyle={styles.card}
+    >
+      <Text style={styles.title}>Account & GDPR</Text>
+      <Text style={styles.email}>{email}</Text>
 
-          <TouchableOpacity
-            style={styles.secondaryBtn}
-            onPress={() => {
-              handleClose();
-              onOpenPrivacy();
-            }}
-          >
+      <TouchableOpacity
+        style={styles.secondaryBtn}
+        onPress={() => {
+          openPrivacyAfterExitRef.current = true;
+          handleClose();
+        }}
+      >
             <Text style={styles.secondaryBtnText}>Privacy Policy (GDPR / DSGVO)</Text>
           </TouchableOpacity>
 
@@ -84,14 +94,11 @@ export function AccountModal({
           <TouchableOpacity style={styles.primaryBtn} onPress={handleClose}>
             <Text style={styles.primaryBtnText}>Close</Text>
           </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
+    </SpringModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 18 },
   card: { backgroundColor: '#1e293b', borderRadius: 14, padding: 18, gap: 10, maxHeight: '85%' },
   title: { color: '#f8fafc', fontSize: 20, fontWeight: '700' },
   email: { color: '#38bdf8', fontSize: 13, marginBottom: 4 },

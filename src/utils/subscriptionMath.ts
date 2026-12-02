@@ -1,3 +1,5 @@
+// Timezone-safe local date helpers plus cost and reminder deadline math.
+
 import type { Cycle, Subscription } from '../types/subscription';
 import { normalizeHHMM } from '../types/subscription';
 
@@ -9,6 +11,7 @@ export function formatLocalYMD(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+// Reject rollover dates like Feb 30 by checking the constructed Date matches the input
 export function isValidYMD(ymd: string | null | undefined): ymd is string {
   if (!ymd || typeof ymd !== 'string') return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
@@ -35,6 +38,7 @@ export function formatHHMM(hours: number, minutes: number): string {
   return `${pad(clampedH)}:${pad(clampedM)}`;
 }
 
+// Parse YYYY-MM-DD in local time instead of Date.parse so UTC offsets don't shift the day
 export function parseLocalDateTime(ymd: string, hhmm = '00:00'): Date {
   if (!isValidYMD(ymd)) return new Date(NaN);
   const [year, month, day] = ymd.split('-').map(Number);
@@ -42,6 +46,7 @@ export function parseLocalDateTime(ymd: string, hhmm = '00:00'): Date {
   return new Date(year, month - 1, day, hours, minutes, 0, 0);
 }
 
+// Anchor at local noon when adding days so DST changes don't skip or repeat a day
 export function addDaysYMD(ymd: string, deltaDays: number): string {
   const d = parseLocalDateTime(ymd, '12:00');
   if (isNaN(d.getTime())) return ymd;
@@ -49,6 +54,7 @@ export function addDaysYMD(ymd: string, deltaDays: number): string {
   return formatLocalYMD(d);
 }
 
+// Shift a date by days/months/years and clamp month-end dates, e.g. Jan 31 + 1m -> Feb 28
 export function shiftYMD(
   ymd: string,
   offset: { days?: number; months?: number; years?: number }
@@ -83,6 +89,7 @@ export function defaultTrialEndDate(now: Date = new Date()): string {
   return formatLocalYMD(d);
 }
 
+// Convert any billing cycle to its monthly equivalent for the summary totals
 export function getMonthlyCost(price: number, cycle: Cycle): number {
   switch (cycle) {
     case 'weekly':
@@ -105,6 +112,7 @@ export function getDeadlineDate(
   return parseLocalDateTime(deadlineYMD, hhmm);
 }
 
+// Free trials always track a deadline; paid subs only do when cancellation tracking is on
 export function hasCancellationTracking(
   sub: Pick<Subscription, 'isTrial' | 'trackCancellation'>
 ): boolean {
@@ -118,6 +126,7 @@ export function getEffectiveDeadlineYMD(
   return addDaysYMD(baseDate, -(sub.noticeDays || 0));
 }
 
+// 3 days before trial end, or 7 days before a regular cancellation deadline
 export function getDefaultReminderYMD(
   sub: Pick<Subscription, 'isTrial' | 'trialEndDate' | 'renewalDate' | 'noticeDays'>
 ): string {
@@ -147,6 +156,7 @@ export function computeReminderDateTime(
   return parseLocalDateTime(targetYMD, time);
 }
 
+// Compare calendar days at local midnight so time-of-day doesn't skew the countdown
 export function daysUntil(target: string | Date, now: Date = new Date()): number {
   const targetDate =
     typeof target === 'string'
@@ -157,6 +167,7 @@ export function daysUntil(target: string | Date, now: Date = new Date()): number
   return Math.round((targetDate.getTime() - todayMidnight.getTime()) / msPerDay);
 }
 
+// Turn raw Firebase auth error codes into readable alert messages
 export function mapFirebaseError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('auth/invalid-email')) return 'Please enter a valid email address.';

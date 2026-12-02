@@ -1,5 +1,7 @@
+// Custom month-grid date picker with quick-jump buttons.
+
 import React, { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import {
   CALENDAR_MONTHS,
   CALENDAR_WEEKDAYS,
@@ -12,6 +14,7 @@ import {
   parseLocalDateTime,
   shiftYMD,
 } from '../../utils/subscriptionMath';
+import { SpringModal } from '../modals/SpringModal';
 
 interface Props {
   visible: boolean;
@@ -34,6 +37,7 @@ export function DatePickerModal({
 }: Props) {
   const todayYMD = formatLocalYMD(new Date());
   const initialYMD = resolveInitialYMD(value);
+  // Parse dates at local noon so month/year jumps don't drift across DST boundaries
   const initialDate = parseLocalDateTime(initialYMD, '12:00');
 
   const [draftDate, setDraftDate] = useState(initialYMD);
@@ -75,10 +79,13 @@ export function DatePickerModal({
   }
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{title}</Text>
+    <SpringModal
+      visible={visible}
+      onRequestClose={onClose}
+      backdropStyle={styles.backdrop}
+      cardStyle={styles.card}
+    >
+      <Text style={styles.title}>{title}</Text>
 
           <View style={styles.quickRow}>
             <TouchableOpacity style={styles.quickBtn} onPress={() => jumpToDate(todayYMD)}>
@@ -172,14 +179,12 @@ export function DatePickerModal({
               <Text style={styles.confirmText}>Select {draftDate}</Text>
             </TouchableOpacity>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </SpringModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'center', padding: 20 },
+  backdrop: { padding: 20 },
   card: { backgroundColor: '#1e293b', borderRadius: 14, padding: 16, gap: 12 },
   title: { color: '#f8fafc', fontSize: 18, fontWeight: '700', textAlign: 'center' },
   quickRow: { flexDirection: 'row', gap: 6 },

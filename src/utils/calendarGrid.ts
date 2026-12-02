@@ -1,3 +1,5 @@
+// Month grid helpers for the custom DatePickerModal.
+
 export const CALENDAR_WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 
 export const CALENDAR_MONTHS = [
@@ -21,8 +23,10 @@ export function formatCalendarCellYMD(year: number, monthIndex: number, day: num
   return `${year}-${paddedMonth}-${paddedDay}`;
 }
 
+// Build a fixed 6-row Monday-first grid so the picker modal doesn't jump height between months
 export function buildMonthCalendarWeeks(year: number, monthIndex: number): (number | null)[][] {
   const firstDayOfMonth = new Date(year, monthIndex, 1);
+  // JS getDay is Sunday=0, so shift it to Monday=0
   const mondayStartOffset = (firstDayOfMonth.getDay() + 6) % 7;
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
 

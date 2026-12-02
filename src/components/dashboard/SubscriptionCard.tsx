@@ -1,3 +1,5 @@
+// Individual subscription row card with urgency highlight, deadline meta, and quick actions.
+
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { Subscription, UserSettings } from '../../types/subscription';
@@ -30,6 +32,7 @@ export function SubscriptionCard({
   const trackingDeadline = hasCancellationTracking(subscription);
   const deadlineYMD = getEffectiveDeadlineYMD(subscription);
   const remaining = daysUntil(deadlineYMD);
+  // Highlight tracked active subs in red once fewer than 14 days remain before the cancel deadline
   const isUrgent = subscription.canceled === 0 && trackingDeadline && remaining < 14;
   const reminderDt = computeReminderDateTime(subscription, settings.defaultReminderTime);
   const reminderActive =

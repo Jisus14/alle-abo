@@ -1,3 +1,5 @@
+// Unit tests for local date/deadline math and time wheel wrapping.
+
 import {
   addDaysYMD,
   computeReminderDateTime,
@@ -14,6 +16,17 @@ import {
   parseLocalDateTime,
   shiftYMD,
 } from '../subscriptionMath';
+import {
+  WHEEL_ITEM_HEIGHT,
+  buildLoopedWheelData,
+  getCenteredWheelIndex,
+  getMiddleCycleIndex,
+  getNearestWheelIndex,
+  getPreviewWheelValues,
+  getWheelCycleCount,
+  shouldRecenterWheelIndex,
+  wrapWheelValue,
+} from '../timeWheel';
 
 function assertEqual<T>(actual: T, expected: T, message?: string): void {
   if (actual !== expected) {
@@ -155,6 +168,28 @@ const tests: [string, () => void][] = [
       assertEqual(hasCancellationTracking({ isTrial: 0, trackCancellation: 0 }), false);
       assertEqual(hasCancellationTracking({ isTrial: 0, trackCancellation: 1 }), true);
       assertEqual(hasCancellationTracking({ isTrial: 1, trackCancellation: 0 }), true);
+    },
+  ],
+  [
+    'timeWheel helpers loop hours and minutes cleanly around the middle cycle',
+    () => {
+      const hours = buildLoopedWheelData(24);
+      const minutes = buildLoopedWheelData(60);
+      assertEqual(hours.length, 24 * getWheelCycleCount(24));
+      assertEqual(minutes.length, 60 * getWheelCycleCount(60));
+      assertEqual(wrapWheelValue(-1, 24), 23);
+      assertEqual(wrapWheelValue(24, 24), 0);
+      assertEqual(wrapWheelValue(61, 60), 1);
+      assertEqual(getCenteredWheelIndex(9, 24), getMiddleCycleIndex(24) * 24 + 9);
+      assertEqual(getCenteredWheelIndex(30, 60), getMiddleCycleIndex(60) * 60 + 30);
+      assertEqual(getNearestWheelIndex(-10, 120), 0);
+      assertEqual(getNearestWheelIndex(9 * WHEEL_ITEM_HEIGHT + 10, 120), 9);
+      assertEqual(getNearestWheelIndex(999999, 120), 119);
+      assertEqual(shouldRecenterWheelIndex(getCenteredWheelIndex(9, 24), 24), false);
+      assertEqual(shouldRecenterWheelIndex(10, 24), true);
+      assertEqual(shouldRecenterWheelIndex(hours.length - 10, 24), true);
+      assertDeepEqual(getPreviewWheelValues(0, 24), [22, 23, 0, 1, 2]);
+      assertDeepEqual(getPreviewWheelValues(59, 60), [57, 58, 59, 0, 1]);
     },
   ],
 ];

@@ -1,3 +1,5 @@
+// Per-subscription notification schedule and device calendar sync controls.
+
 import React from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import type { CalendarDuration } from '../../types/subscription';
@@ -115,6 +117,7 @@ export function SubscriptionAlertsSection({
 
         {syncCalendar && (
           <>
+            {/* Disable start time picker when duration is set to All-day */}
             <TouchableOpacity
               style={[styles.pickerRow, calendarDuration === 0 && styles.dimmed]}
               disabled={calendarDuration === 0}
