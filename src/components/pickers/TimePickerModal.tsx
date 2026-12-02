@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+// Scrollable 24-hour time picker modal styled like the iPhone alarm wheel.
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { formatHHMM, parseHHMM } from '../../utils/subscriptionMath';
+import {
+  WHEEL_HEIGHT,
+  WHEEL_ITEM_HEIGHT,
+  WHEEL_PADDING,
+  getPreviewWheelValues,
+} from '../../utils/timeWheel';
+import { SpringModal } from '../modals/SpringModal';
+import { TimeWheelColumn } from './TimeWheelColumn';
 
 interface Props {
   visible: boolean;
@@ -10,8 +20,6 @@ interface Props {
   onClose: () => void;
 }
 
-const TIME_PRESETS = ['08:00', '09:00', '12:00', '18:00', '20:00'];
-
 export function TimePickerModal({
   visible,
   value,
@@ -19,155 +27,261 @@ export function TimePickerModal({
   onSelect,
   onClose,
 }: Props) {
-  const initial = parseHHMM(value);
-  const [hours, setHours] = useState(initial.hours);
-  const [minutes, setMinutes] = useState(initial.minutes);
+  const [wasVisible, setWasVisible] = useState(visible);
+  const [initialTime, setInitialTime] = useState(() => parseHHMM(value));
+  const [hours, setHours] = useState(() => initialTime.hours);
+  const [minutes, setMinutes] = useState(() => initialTime.minutes);
+  const [mountWheels, setMountWheels] = useState(false);
+  const [wheelsReady, setWheelsReady] = useState(false);
+  const readyCountRef = useRef(0);
 
-  useEffect(() => {
+  // Snapshot initial hour/minute when opening so the modal pops in immediately with a static preview
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       const parsed = parseHHMM(value);
+      setInitialTime(parsed);
       setHours(parsed.hours);
       setMinutes(parsed.minutes);
+      setMountWheels(false);
+      setWheelsReady(false);
+      readyCountRef.current = 0;
     }
-  }, [visible, value]);
-
-  function adjustHours(delta: number) {
-    setHours((prev) => (prev + delta + 24) % 24);
   }
 
-  function adjustMinutes(delta: number) {
-    setMinutes((prev) => (prev + delta + 60) % 60);
-  }
+  // Defer mounting the FlatList wheels slightly so the spring entrance starts with zero tap lag
+  useEffect(() => {
+    if (!visible) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setMountWheels(true), 90);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
+    };
+  }, [visible]);
 
-  function applyPreset(preset: string) {
-    const parsed = parseHHMM(preset);
-    setHours(parsed.hours);
-    setMinutes(parsed.minutes);
-  }
+  const handleExited = useCallback(() => {
+    setMountWheels(false);
+    setWheelsReady(false);
+    readyCountRef.current = 0;
+  }, []);
+
+  const handleColumnReady = useCallback(() => {
+    readyCountRef.current += 1;
+    if (readyCountRef.current >= 2) {
+      setWheelsReady(true);
+    }
+  }, []);
+
+  const previewHours = useMemo(
+    () => getPreviewWheelValues(initialTime.hours, 24),
+    [initialTime.hours]
+  );
+  const previewMinutes = useMemo(
+    () => getPreviewWheelValues(initialTime.minutes, 60),
+    [initialTime.minutes]
+  );
 
   const formatted = formatHHMM(hours, minutes);
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{title}</Text>
+    <SpringModal
+      visible={visible}
+      onRequestClose={onClose}
+      onExited={handleExited}
+      backdropStyle={styles.backdrop}
+      cardStyle={styles.card}
+    >
+      <Text style={styles.title}>{title}</Text>
 
-          <View style={styles.presetRow}>
-            {TIME_PRESETS.map((preset) => {
-              const active = preset === formatted;
-              return (
-                <TouchableOpacity
-                  key={preset}
-                  style={[styles.presetBtn, active && styles.presetBtnActive]}
-                  onPress={() => applyPreset(preset)}
-                >
-                  <Text style={[styles.presetText, active && styles.presetTextActive]}>
-                    {preset}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={styles.pickerRow}>
-            <View style={styles.col}>
-              <Text style={styles.colLabel}>Hour</Text>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => adjustHours(1)}>
-                <Text style={styles.stepText}>+</Text>
-              </TouchableOpacity>
-              <Text style={styles.valueText}>{String(hours).padStart(2, '0')}</Text>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => adjustHours(-1)}>
-                <Text style={styles.stepText}>−</Text>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.colon}>:</Text>
-
-            <View style={styles.col}>
-              <Text style={styles.colLabel}>Minute</Text>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => adjustMinutes(5)}>
-                <Text style={styles.stepText}>+5</Text>
-              </TouchableOpacity>
-              <Text style={styles.valueText}>{String(minutes).padStart(2, '0')}</Text>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => adjustMinutes(-5)}>
-                <Text style={styles.stepText}>−5</Text>
-              </TouchableOpacity>
-              <View style={styles.fineRow}>
-                <TouchableOpacity style={styles.fineBtn} onPress={() => adjustMinutes(-1)}>
-                  <Text style={styles.fineText}>−1m</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.fineBtn} onPress={() => adjustMinutes(1)}>
-                  <Text style={styles.fineText}>+1m</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.footerRow}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.confirmBtn}
-              onPress={() => {
-                onSelect(formatted);
-                onClose();
-              }}
-            >
-              <Text style={styles.confirmText}>Set {formatted}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+      <View style={styles.headerRow}>
+        <Text style={styles.colLabel}>Hour</Text>
+        <View style={styles.colonSpacer} />
+        <Text style={styles.colLabel}>Minute</Text>
       </View>
-    </Modal>
+
+      <View style={styles.wheelFrame}>
+        {/* Shared center bar keeps hours, colon, and minutes locked on the same horizontal line */}
+        <View pointerEvents="none" style={styles.selectionBand} />
+
+        {/* Lightweight 5-row preview renders on frame 0 while the modal pops in and wheels load */}
+        {!wheelsReady && (
+          <View pointerEvents="none" style={styles.previewLayer}>
+            <View style={styles.previewCol}>
+              {previewHours.map((num, idx) => (
+                <View key={idx} style={styles.previewItem}>
+                  <Text style={styles.previewText}>{String(num).padStart(2, '0')}</Text>
+                </View>
+              ))}
+            </View>
+            <View style={styles.colonWrap}>
+              <Text style={styles.colon}>:</Text>
+            </View>
+            <View style={styles.previewCol}>
+              {previewMinutes.map((num, idx) => (
+                <View key={idx} style={styles.previewItem}>
+                  <Text style={styles.previewText}>{String(num).padStart(2, '0')}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {mountWheels && (
+          <View style={[styles.wheelsRow, !wheelsReady && styles.hiddenUntilReady]}>
+            <TimeWheelColumn
+              count={24}
+              initialValue={initialTime.hours}
+              onChange={setHours}
+              onReady={handleColumnReady}
+              accessibilityLabel="Hour"
+            />
+            <View pointerEvents="none" style={styles.colonWrap}>
+              <Text style={styles.colon}>:</Text>
+            </View>
+            <TimeWheelColumn
+              count={60}
+              initialValue={initialTime.minutes}
+              onChange={setMinutes}
+              onReady={handleColumnReady}
+              accessibilityLabel="Minute"
+            />
+          </View>
+        )}
+
+        {/* Stepped fade bands dim rows above and below center without per-row Animated overhead */}
+        <View pointerEvents="none" style={[styles.fadeOuter, styles.fadeTopOuter]} />
+        <View pointerEvents="none" style={[styles.fadeInner, styles.fadeTopInner]} />
+        <View pointerEvents="none" style={[styles.fadeInner, styles.fadeBottomInner]} />
+        <View pointerEvents="none" style={[styles.fadeOuter, styles.fadeBottomOuter]} />
+      </View>
+
+      <View style={styles.footerRow}>
+        <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
+          <Text style={styles.cancelText}>Cancel</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.confirmBtn}
+          onPress={() => {
+            onSelect(formatted);
+            onClose();
+          }}
+        >
+          <Text style={styles.confirmText}>Set {formatted}</Text>
+        </TouchableOpacity>
+      </View>
+    </SpringModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'center', padding: 20 },
-  card: { backgroundColor: '#1e293b', borderRadius: 14, padding: 16, gap: 14 },
+  backdrop: { padding: 20 },
+  card: { backgroundColor: '#1e293b', borderRadius: 16, padding: 16, gap: 12 },
   title: { color: '#f8fafc', fontSize: 18, fontWeight: '700', textAlign: 'center' },
-  presetRow: { flexDirection: 'row', gap: 6 },
-  presetBtn: {
-    flex: 1,
-    backgroundColor: '#334155',
-    paddingVertical: 7,
-    borderRadius: 6,
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  presetBtnActive: { backgroundColor: '#38bdf8' },
-  presetText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
-  presetTextActive: { color: '#0f172a' },
-  pickerRow: {
+  colLabel: {
+    width: 96,
+    textAlign: 'center',
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  colonSpacer: { width: 24 },
+  wheelFrame: {
+    height: WHEEL_HEIGHT,
+    backgroundColor: '#0f172a',
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 18,
-    paddingVertical: 4,
   },
-  col: { alignItems: 'center', gap: 8, width: 104 },
-  colLabel: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
-  stepBtn: {
-    width: '100%',
-    backgroundColor: '#0f172a',
-    paddingVertical: 10,
-    borderRadius: 8,
+  previewLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewCol: {
+    width: 96,
+    height: WHEEL_HEIGHT,
+  },
+  previewItem: {
+    height: WHEEL_ITEM_HEIGHT,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  stepText: { color: '#38bdf8', fontSize: 18, fontWeight: '700' },
-  valueText: { color: '#f8fafc', fontSize: 34, fontWeight: '800' },
-  colon: { color: '#94a3b8', fontSize: 32, fontWeight: '800', marginBottom: 14 },
-  fineRow: { flexDirection: 'row', gap: 6, width: '100%' },
-  fineBtn: {
-    flex: 1,
-    backgroundColor: '#334155',
-    paddingVertical: 6,
-    borderRadius: 6,
+  previewText: {
+    color: '#f8fafc',
+    fontSize: 30,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  wheelsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hiddenUntilReady: {
+    opacity: 0,
+  },
+  selectionBand: {
+    position: 'absolute',
+    top: WHEEL_PADDING,
+    left: 14,
+    right: 14,
+    height: WHEEL_ITEM_HEIGHT,
+    borderRadius: 10,
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+  },
+  colonWrap: {
+    width: 24,
+    height: WHEEL_ITEM_HEIGHT,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  fineText: { color: '#cbd5e1', fontSize: 11, fontWeight: '700' },
-  footerRow: { flexDirection: 'row', gap: 10 },
+  colon: {
+    color: '#38bdf8',
+    fontSize: 28,
+    fontWeight: '800',
+    includeFontPadding: false,
+  },
+  fadeOuter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: WHEEL_ITEM_HEIGHT,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+  },
+  fadeInner: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: WHEEL_ITEM_HEIGHT,
+    backgroundColor: 'rgba(15, 23, 42, 0.44)',
+  },
+  fadeTopOuter: { top: 0 },
+  fadeTopInner: { top: WHEEL_ITEM_HEIGHT },
+  fadeBottomInner: { bottom: WHEEL_ITEM_HEIGHT },
+  fadeBottomOuter: { bottom: 0 },
+  footerRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
   cancelBtn: {
     flex: 1,
     backgroundColor: '#334155',
