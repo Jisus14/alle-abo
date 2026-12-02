@@ -1,3 +1,5 @@
+// Date inputs for either free-trial schedule or regular billing with optional deadline tracking.
+
 import React from 'react';
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
@@ -34,6 +36,7 @@ export function SubscriptionDatesSection({
   onChangeMinTermMonths,
   onToggleTrackCancellation,
 }: Props) {
+  // Trials use a dedicated amber section focused on the first-charge date
   if (isTrial) {
     return (
       <View style={[styles.section, styles.trialSection]}>

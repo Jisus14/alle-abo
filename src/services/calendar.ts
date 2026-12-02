@@ -1,3 +1,5 @@
+// Native device calendar sync for creating, updating, and removing deadline events.
+
 import { Alert, Platform } from 'react-native';
 import * as Calendar from 'expo-calendar';
 import type { CalendarDuration } from '../types/subscription';
@@ -24,6 +26,7 @@ function buildEventPayload(input: CalendarEventInput) {
       ? `Free trial ends and charges €${input.subPrice.toFixed(2)} on ${input.trialEndDate}. Added by Alle Abo.`
       : `Contract renews on ${input.renewalDate}. Added by Alle Abo.`;
 
+  // All-day events span from local midnight to the next day's midnight
   if (input.durationMins === 0) {
     const startDate = parseLocalDateTime(input.eventDateYMD, '00:00');
     const endDate = parseLocalDateTime(addDaysYMD(input.eventDateYMD, 1), '00:00');
@@ -35,6 +38,7 @@ function buildEventPayload(input: CalendarEventInput) {
   return { title, startDate, endDate, allDay: false, notes };
 }
 
+// iOS exposes a default calendar directly; on Android pick the primary writable one
 async function resolveTargetCalendar(): Promise<Calendar.ExpoCalendar | undefined> {
   if (Platform.OS === 'ios') {
     return Calendar.getDefaultCalendarSync();
@@ -62,6 +66,7 @@ export async function upsertCalendarEvent(
       return existingEventId;
     }
 
+    // Update in place when possible; fall through to create a new event if the user deleted it in their calendar app
     if (existingEventId) {
       try {
         const existing = await Calendar.ExpoCalendarEvent.get(existingEventId);

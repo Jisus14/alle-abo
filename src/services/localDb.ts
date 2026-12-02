@@ -1,3 +1,5 @@
+// Local SQLite cache for offline subscriptions and user settings.
+
 import * as SQLite from 'expo-sqlite';
 import {
   DEFAULT_USER_SETTINGS,
@@ -40,6 +42,7 @@ db.execSync(`
   );
 `);
 
+// Add newly introduced columns on older installs without wiping existing user data
 const existingCols = new Set(
   db.getAllSync<{ name: string }>('PRAGMA table_info(subscriptions_v2);').map((c) => c.name)
 );
@@ -101,6 +104,7 @@ interface RawSubscriptionRow {
   calendarEventId: string | null;
 }
 
+// Fill in safe defaults for rows loaded from older schema versions
 function hydrateRow(row: RawSubscriptionRow): Subscription {
   return {
     id: row.id,

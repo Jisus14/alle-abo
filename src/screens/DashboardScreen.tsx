@@ -1,3 +1,5 @@
+// Main subscription dashboard: loads local SQLite data first, then syncs with Firestore.
+
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -64,6 +66,7 @@ export function DashboardScreen({
   const [deleting, setDeleting] = useState(false);
   const [syncNote, setSyncNote] = useState('');
 
+  // Render cached SQLite data right away so the dashboard works offline, then sync cloud updates
   useEffect(() => {
     const localSettings = getLocalUserSettings(user.uid);
     setSettings(localSettings);
@@ -78,6 +81,7 @@ export function DashboardScreen({
     });
   }, [user.uid]);
 
+  // Open the edit form automatically when the user dismisses a reminder alert for a specific sub
   useEffect(() => {
     if (!focusSubscriptionId) return;
     const match = subs.find((item) => item.id === focusSubscriptionId);

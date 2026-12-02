@@ -1,3 +1,5 @@
+// Local notification scheduling and Android channel setup.
+
 import { Alert, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import type { Subscription, UserSettings } from '../types/subscription';
@@ -10,6 +12,7 @@ import {
 export const CHANNEL_ID = 'alle-abo-default';
 export const VIBRATION_PATTERN = [0, 350, 200, 350];
 
+// Old channel IDs from earlier test builds; removed on startup so Android settings stay clean
 const LEGACY_CHANNEL_IDS = [
   'alle-abo-reminders',
   'alle-abo-reminders-v2',
@@ -18,6 +21,7 @@ const LEGACY_CHANNEL_IDS = [
   'alle-abo-reminders-v5',
 ];
 
+// Show banners and play sound even when a reminder arrives while the app is open
 export function configureNotificationHandler(): void {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -77,6 +81,7 @@ export async function scheduleTestNotification(): Promise<void> {
   Alert.alert('Scheduled', 'Alert will fire in 5 seconds.');
 }
 
+// Skip scheduling if muted, canceled, tracker-only, or the reminder time has already passed
 export async function scheduleSubscriptionReminder(
   sub: Subscription,
   settings: UserSettings
@@ -133,6 +138,7 @@ export async function cancelScheduledNotification(notificationId: string | null)
   } catch {}
 }
 
+// Cancel all existing alerts and reschedule active ones after cloud sync or settings changes
 export async function rescheduleAllNotifications(
   subs: Subscription[],
   settings: UserSettings

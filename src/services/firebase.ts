@@ -1,3 +1,5 @@
+// Firebase auth with SQLite persistence, EU Firestore sync, and account deletion.
+
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import * as firebaseAuth from 'firebase/auth';
 import {
@@ -51,8 +53,10 @@ const firebaseConfig = {
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
 };
 
+// Reuse the existing Firebase app across fast refreshes
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
+// Store Firebase auth tokens in SQLite so users stay signed in after restarting the app
 const authDb = SQLite.openDatabaseSync('alleabo_auth.db');
 authDb.execSync(`
   CREATE TABLE IF NOT EXISTS kv_store (
@@ -80,6 +84,7 @@ const sqlitePersistenceStorage = {
   },
 };
 
+// Use React Native persistence when available and fall back to getAuth if already initialized
 function createAuthInstance() {
   const getRNPersistence = (firebaseAuth as Record<string, unknown>)
     .getReactNativePersistence as
@@ -211,6 +216,7 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
   });
 }
 
+// Re-authenticate first as required by Firebase, then wipe all Firestore docs before deleting the user
 export async function deleteAccountCompletely(user: User, currentPassword: string) {
   if (!user.email) throw new Error('Account has no email address.');
 

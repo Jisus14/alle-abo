@@ -1,5 +1,8 @@
+// Shared subscription types and fallback normalizers for local/cloud data.
+
 export type Cycle = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
+// 0 means all-day calendar event, otherwise duration in minutes
 export type CalendarDuration = 30 | 60 | 0;
 
 export interface UserSettings {
@@ -18,6 +21,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   defaultCalendarDuration: 60,
 };
 
+// Boolean flags are stored as 0 or 1 to match SQLite columns directly
 export interface Subscription {
   id: string;
   userId: string;
@@ -57,6 +61,7 @@ export function normalizeHHMM(value: unknown, fallback = '09:00'): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+// Guard against missing or malformed fields when loading older local or cloud settings
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_USER_SETTINGS };
   const obj = raw as Record<string, unknown>;

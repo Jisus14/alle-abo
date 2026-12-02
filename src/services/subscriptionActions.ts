@@ -1,3 +1,5 @@
+// Orchestrates subscription actions across SQLite, Firestore, notifications, and device calendar.
+
 import * as Crypto from 'expo-crypto';
 import type { User } from 'firebase/auth';
 import type { Subscription, UserSettings } from '../types/subscription';
@@ -26,6 +28,7 @@ import {
   scheduleSubscriptionReminder,
 } from './notifications';
 
+// Pull cloud settings and subs while keeping device-local notification and calendar IDs intact
 export async function syncUserDataFromCloud(
   userId: string,
   fallbackSettings: UserSettings
@@ -72,6 +75,7 @@ export async function syncUserDataFromCloud(
   }
 }
 
+// Save locally first so offline edits still work, then sync alerts, calendar, and Firestore
 export async function saveSubscriptionWithAlerts(
   userId: string,
   values: SubscriptionFormValues,
@@ -174,6 +178,7 @@ export async function toggleSubscriptionNotifications(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
+// Marking canceled removes device alerts and calendar events; reactivating recreates them
 export async function toggleSubscriptionCanceledState(
   userId: string,
   sub: Subscription,
@@ -237,6 +242,7 @@ export async function deleteSubscriptionCompletely(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
+// Persist settings locally, reschedule every device alert, and push settings to Firestore
 export async function updateUserSettingsAndReminders(
   userId: string,
   nextSettings: UserSettings
@@ -259,6 +265,7 @@ export async function updateUserSettingsAndReminders(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
+// Clean up device alerts and calendar events before erasing cloud and local account data
 export async function eraseUserAccountAndLocalData(
   user: User,
   password: string,

@@ -1,3 +1,5 @@
+// Email/password login, registration with GDPR consent, and password reset screen.
+
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,6 +32,7 @@ export function AuthScreen({ onOpenPrivacy }: Props) {
       Alert.alert('Invalid input', 'Enter a valid email and a password of at least 6 characters.');
       return;
     }
+    // Require explicit consent before creating a new account
     if (isRegister && !gdprAccepted) {
       Alert.alert('GDPR Consent Required', 'Please accept the Privacy Policy to create an account.');
       return;
