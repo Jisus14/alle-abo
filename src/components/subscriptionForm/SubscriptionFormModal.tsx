@@ -1,7 +1,8 @@
+// Create/edit subscription modal combining basics, dates, alerts, and nested pickers.
+
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +26,7 @@ import {
   getDefaultReminderYMD,
   getEffectiveDeadlineYMD,
 } from '../../utils/subscriptionMath';
+import { SpringModal } from '../modals/SpringModal';
 import { DatePickerModal } from '../pickers/DatePickerModal';
 import { TimePickerModal } from '../pickers/TimePickerModal';
 import { SubscriptionAlertsSection } from './SubscriptionAlertsSection';
@@ -72,6 +74,7 @@ export function SubscriptionFormModal({
     setDraft((prev) => ({ ...prev, [key]: value }));
   }
 
+  // Build a lightweight preview object to show live deadline and past-reminder warnings before saving
   const showCancellationControls = draft.isTrial || draft.trackCancellation;
   const parsedNotice = Math.max(0, parseInt(draft.noticeDays, 10) || 0);
   const previewSub = {
@@ -104,10 +107,38 @@ export function SubscriptionFormModal({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{isEdit ? 'Edit Subscription' : 'Add Subscription'}</Text>
+    <SpringModal
+      visible={visible}
+      onRequestClose={onClose}
+      backdropStyle={styles.backdrop}
+      cardStyle={styles.card}
+      overlays={
+        <>
+          <DatePickerModal
+            visible={dateTarget !== null}
+            value={datePickerMeta.value}
+            title={datePickerMeta.title}
+            onSelect={(ymd) => setDraft((prev) => applyPickedDateToDraft(prev, dateTarget, ymd))}
+            onClose={() => setDateTarget(null)}
+          />
+
+          <TimePickerModal
+            visible={timeTarget !== null}
+            value={timeTarget === 'calendar' ? draft.calendarTime : draft.reminderTime}
+            title={timeTarget === 'calendar' ? 'Calendar Event Start Time' : 'Reminder Time'}
+            onSelect={(timeStr) => {
+              if (timeTarget === 'calendar') {
+                updateDraft('calendarTime', timeStr);
+              } else if (timeTarget === 'reminder') {
+                updateDraft('reminderTime', timeStr);
+              }
+            }}
+            onClose={() => setTimeTarget(null)}
+          />
+        </>
+      }
+    >
+      <Text style={styles.title}>{isEdit ? 'Edit Subscription' : 'Add Subscription'}</Text>
 
           <ScrollView
             contentContainerStyle={styles.scrollContent}
@@ -192,36 +223,12 @@ export function SubscriptionFormModal({
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
-      </View>
-
-      <DatePickerModal
-        visible={dateTarget !== null}
-        value={datePickerMeta.value}
-        title={datePickerMeta.title}
-        onSelect={(ymd) => setDraft((prev) => applyPickedDateToDraft(prev, dateTarget, ymd))}
-        onClose={() => setDateTarget(null)}
-      />
-
-      <TimePickerModal
-        visible={timeTarget !== null}
-        value={timeTarget === 'calendar' ? draft.calendarTime : draft.reminderTime}
-        title={timeTarget === 'calendar' ? 'Calendar Event Start Time' : 'Reminder Time'}
-        onSelect={(timeStr) => {
-          if (timeTarget === 'calendar') {
-            updateDraft('calendarTime', timeStr);
-          } else if (timeTarget === 'reminder') {
-            updateDraft('reminderTime', timeStr);
-          }
-        }}
-        onClose={() => setTimeTarget(null)}
-      />
-    </Modal>
+    </SpringModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 14 },
+  backdrop: { backgroundColor: 'rgba(0,0,0,0.75)', padding: 14 },
   card: {
     backgroundColor: '#1e293b',
     borderRadius: 14,
