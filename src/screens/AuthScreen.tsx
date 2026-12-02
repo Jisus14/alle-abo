@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { loginUser, registerUser, resetPassword } from '../firebase';
+import { loginUser, registerUser, resetPassword } from '../services/firebase';
 import { mapFirebaseError } from '../utils/subscriptionMath';
 
 interface Props {

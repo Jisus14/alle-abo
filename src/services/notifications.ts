@@ -1,5 +1,11 @@
 import { Alert, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import type { Subscription, UserSettings } from '../types/subscription';
+import {
+  computeReminderDateTime,
+  getEffectiveDeadlineYMD,
+  hasCancellationTracking,
+} from '../utils/subscriptionMath';
 
 export const CHANNEL_ID = 'alle-abo-default';
 export const VIBRATION_PATTERN = [0, 350, 200, 350];
@@ -71,27 +77,50 @@ export async function scheduleTestNotification(): Promise<void> {
   Alert.alert('Scheduled', 'Alert will fire in 5 seconds.');
 }
 
-export async function scheduleDeadlineNotification(
-  subName: string,
-  deadline: Date
+export async function scheduleSubscriptionReminder(
+  sub: Subscription,
+  settings: UserSettings
 ): Promise<string | null> {
-  const reminderDate = new Date(deadline.getTime() - 7 * 24 * 60 * 60 * 1000);
-  if (reminderDate.getTime() <= Date.now()) return null;
-  if (!(await setupNotifications())) return null;
+  if (
+    !settings.notificationsEnabled ||
+    !hasCancellationTracking(sub) ||
+    sub.notificationsEnabled === 0 ||
+    sub.canceled === 1
+  ) {
+    return null;
+  }
+
+  const triggerDate = computeReminderDateTime(sub, settings.defaultReminderTime);
+  if (isNaN(triggerDate.getTime()) || triggerDate.getTime() <= Date.now()) {
+    return null;
+  }
+
+  if (!(await setupNotifications())) {
+    return null;
+  }
+
+  const isTrial = sub.isTrial === 1 && !!sub.trialEndDate;
+  const deadlineYMD = getEffectiveDeadlineYMD(sub);
+
+  const title = isTrial ? `Free trial ending: ${sub.name}` : `Cancel ${sub.name} soon`;
+  const body = isTrial
+    ? `You will be charged €${sub.price.toFixed(2)} on ${sub.trialEndDate}. Cancel before then to avoid charges.`
+    : `Cancellation deadline is ${deadlineYMD} (renews ${sub.renewalDate}).`;
 
   return Notifications.scheduleNotificationAsync({
     content: {
-      title: `Cancel ${subName} soon`,
-      body: `Cancellation deadline is ${deadline.toISOString().split('T')[0]}.`,
+      title,
+      body,
       sound: true,
       vibrate: VIBRATION_PATTERN,
       priority: Notifications.AndroidNotificationPriority.HIGH,
       sticky: true,
       autoDismiss: false,
+      data: { subscriptionId: sub.id },
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
-      date: reminderDate,
+      date: triggerDate,
       channelId: CHANNEL_ID,
     },
   });
@@ -102,4 +131,28 @@ export async function cancelScheduledNotification(notificationId: string | null)
   try {
     await Notifications.cancelScheduledNotificationAsync(notificationId);
   } catch {}
+}
+
+export async function rescheduleAllNotifications(
+  subs: Subscription[],
+  settings: UserSettings
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>();
+
+  for (const sub of subs) {
+    await cancelScheduledNotification(sub.notificationId);
+    if (
+      settings.notificationsEnabled &&
+      hasCancellationTracking(sub) &&
+      sub.notificationsEnabled === 1 &&
+      sub.canceled === 0
+    ) {
+      const nextId = await scheduleSubscriptionReminder(sub, settings);
+      result.set(sub.id, nextId);
+    } else {
+      result.set(sub.id, null);
+    }
+  }
+
+  return result;
 }

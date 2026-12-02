@@ -4,11 +4,12 @@ import { Modal, Platform, StyleSheet, Text, TouchableOpacity, Vibration, View } 
 export interface ActiveAlert {
   title: string;
   body: string;
+  subscriptionId?: string;
 }
 
 interface Props {
   alert: ActiveAlert | null;
-  onDismiss: () => void;
+  onDismiss: (subscriptionId?: string) => void;
 }
 
 export function FullScreenAlertModal({ alert, onDismiss }: Props) {
@@ -39,7 +40,7 @@ export function FullScreenAlertModal({ alert, onDismiss }: Props) {
           style={styles.dismissBtn}
           onPress={() => {
             Vibration.cancel();
-            onDismiss();
+            onDismiss(alert?.subscriptionId);
           }}
         >
           <Text style={styles.dismissBtnText}>Got It — Review Subscription</Text>
