@@ -6,6 +6,7 @@ interface Props {
   visible: boolean;
   email: string | null;
   deleting: boolean;
+  exporting?: boolean;
   onOpenPrivacy: () => void;
   onExportCsv: () => void;
   onLogout: () => void;
@@ -17,6 +18,7 @@ export function AccountModal({
   visible,
   email,
   deleting,
+  exporting = false,
   onOpenPrivacy,
   onExportCsv,
   onLogout,
@@ -24,7 +26,7 @@ export function AccountModal({
   onClose,
 }: Props) {
   const [deletePassword, setDeletePassword] = useState('');
-  const openPrivacyAfterExitRef = useRef(false);
+  const pendingAfterExitRef = useRef<'privacy' | 'exportCsv' | null>(null);
 
   function handleClose() {
     setDeletePassword('');
@@ -36,9 +38,12 @@ export function AccountModal({
       visible={visible}
       onRequestClose={handleClose}
       onExited={() => {
-        if (openPrivacyAfterExitRef.current) {
-          openPrivacyAfterExitRef.current = false;
+        const nextAction = pendingAfterExitRef.current;
+        pendingAfterExitRef.current = null;
+        if (nextAction === 'privacy') {
           onOpenPrivacy();
+        } else if (nextAction === 'exportCsv') {
+          onExportCsv();
         }
       }}
       cardStyle={styles.card}
@@ -49,15 +54,24 @@ export function AccountModal({
       <TouchableOpacity
         style={styles.secondaryBtn}
         onPress={() => {
-          openPrivacyAfterExitRef.current = true;
+          pendingAfterExitRef.current = 'privacy';
           handleClose();
         }}
       >
             <Text style={styles.secondaryBtnText}>Privacy Policy (GDPR / DSGVO)</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.secondaryBtn} onPress={onExportCsv}>
-            <Text style={styles.secondaryBtnText}>Export My Data (CSV – Art. 20)</Text>
+          <TouchableOpacity
+            style={[styles.secondaryBtn, exporting && { opacity: 0.6 }]}
+            disabled={exporting}
+            onPress={() => {
+              pendingAfterExitRef.current = 'exportCsv';
+              handleClose();
+            }}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {exporting ? 'Exporting CSV...' : 'Export My Data (CSV – Art. 20)'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
