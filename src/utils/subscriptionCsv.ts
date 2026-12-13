@@ -1,7 +1,16 @@
 // Build a CSV export of all subscriptions; leave cancel fields blank for tracker-only subs.
 
 import type { Subscription } from '../types/subscription';
-import { hasCancellationTracking } from './subscriptionMath';
+import { formatLocalYMD, hasCancellationTracking } from './subscriptionMath';
+
+export function buildCsvExportFilename(now: Date = new Date()): string {
+  return `alle-abo-export-${formatLocalYMD(now)}.csv`;
+}
+
+// Prepend UTF-8 BOM so Excel and Numbers open € and umlauts cleanly
+export function buildCsvFileContent(subscriptions: Subscription[]): string {
+  return `\uFEFF${buildSubscriptionsCsv(subscriptions)}`;
+}
 
 export function buildSubscriptionsCsv(subscriptions: Subscription[]): string {
   const header =

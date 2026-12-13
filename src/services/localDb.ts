@@ -13,7 +13,7 @@ import {
 const db = SQLite.openDatabaseSync('alleabo.db');
 
 db.execSync(`
-  CREATE TABLE IF NOT EXISTS subscriptions_v2 (
+  CREATE TABLE IF NOT EXISTS subscriptions (
     id TEXT PRIMARY KEY NOT NULL,
     userId TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -44,34 +44,34 @@ db.execSync(`
 
 // Add newly introduced columns on older installs without wiping existing user data
 const existingCols = new Set(
-  db.getAllSync<{ name: string }>('PRAGMA table_info(subscriptions_v2);').map((c) => c.name)
+  db.getAllSync<{ name: string }>('PRAGMA table_info(subscriptions);').map((c) => c.name)
 );
 
 const migrations: [string, string][] = [
-  ['nextBillingDate', 'ALTER TABLE subscriptions_v2 ADD COLUMN nextBillingDate TEXT;'],
-  ['minTermMonths', 'ALTER TABLE subscriptions_v2 ADD COLUMN minTermMonths INTEGER;'],
+  ['nextBillingDate', 'ALTER TABLE subscriptions ADD COLUMN nextBillingDate TEXT;'],
+  ['minTermMonths', 'ALTER TABLE subscriptions ADD COLUMN minTermMonths INTEGER;'],
   [
     'trackCancellation',
-    'ALTER TABLE subscriptions_v2 ADD COLUMN trackCancellation INTEGER NOT NULL DEFAULT 1;',
+    'ALTER TABLE subscriptions ADD COLUMN trackCancellation INTEGER NOT NULL DEFAULT 1;',
   ],
-  ['isTrial', 'ALTER TABLE subscriptions_v2 ADD COLUMN isTrial INTEGER NOT NULL DEFAULT 0;'],
-  ['trialEndDate', 'ALTER TABLE subscriptions_v2 ADD COLUMN trialEndDate TEXT;'],
+  ['isTrial', 'ALTER TABLE subscriptions ADD COLUMN isTrial INTEGER NOT NULL DEFAULT 0;'],
+  ['trialEndDate', 'ALTER TABLE subscriptions ADD COLUMN trialEndDate TEXT;'],
   [
     'notificationsEnabled',
-    'ALTER TABLE subscriptions_v2 ADD COLUMN notificationsEnabled INTEGER NOT NULL DEFAULT 1;',
+    'ALTER TABLE subscriptions ADD COLUMN notificationsEnabled INTEGER NOT NULL DEFAULT 1;',
   ],
-  ['customReminderDate', 'ALTER TABLE subscriptions_v2 ADD COLUMN customReminderDate TEXT;'],
+  ['customReminderDate', 'ALTER TABLE subscriptions ADD COLUMN customReminderDate TEXT;'],
   [
     'reminderTime',
-    "ALTER TABLE subscriptions_v2 ADD COLUMN reminderTime TEXT NOT NULL DEFAULT '09:00';",
+    "ALTER TABLE subscriptions ADD COLUMN reminderTime TEXT NOT NULL DEFAULT '09:00';",
   ],
   [
     'calendarTime',
-    "ALTER TABLE subscriptions_v2 ADD COLUMN calendarTime TEXT NOT NULL DEFAULT '09:00';",
+    "ALTER TABLE subscriptions ADD COLUMN calendarTime TEXT NOT NULL DEFAULT '09:00';",
   ],
   [
     'calendarDuration',
-    'ALTER TABLE subscriptions_v2 ADD COLUMN calendarDuration INTEGER NOT NULL DEFAULT 60;',
+    'ALTER TABLE subscriptions ADD COLUMN calendarDuration INTEGER NOT NULL DEFAULT 60;',
   ],
 ];
 
@@ -141,7 +141,7 @@ function hydrateRow(row: RawSubscriptionRow): Subscription {
 
 export function getLocalSubscriptions(userId: string): Subscription[] {
   const rows = db.getAllSync<RawSubscriptionRow>(
-    'SELECT * FROM subscriptions_v2 WHERE userId = ? ORDER BY canceled ASC, name ASC;',
+    'SELECT * FROM subscriptions WHERE userId = ? ORDER BY canceled ASC, name ASC;',
     [userId]
   );
   return rows.map(hydrateRow);
@@ -149,7 +149,7 @@ export function getLocalSubscriptions(userId: string): Subscription[] {
 
 export function upsertLocalSubscription(sub: Subscription): void {
   db.runSync(
-    `INSERT OR REPLACE INTO subscriptions_v2
+    `INSERT OR REPLACE INTO subscriptions
      (id, userId, name, price, cycle, nextBillingDate, renewalDate, minTermMonths, noticeDays,
       trackCancellation, isTrial, trialEndDate, notificationsEnabled, customReminderDate, reminderTime,
       calendarTime, calendarDuration, canceled, notificationId, calendarEventId)
@@ -180,15 +180,15 @@ export function upsertLocalSubscription(sub: Subscription): void {
 }
 
 export function updateLocalNotificationId(id: string, notificationId: string | null): void {
-  db.runSync('UPDATE subscriptions_v2 SET notificationId = ? WHERE id = ?;', [notificationId, id]);
+  db.runSync('UPDATE subscriptions SET notificationId = ? WHERE id = ?;', [notificationId, id]);
 }
 
 export function deleteLocalSubscription(id: string): void {
-  db.runSync('DELETE FROM subscriptions_v2 WHERE id = ?;', [id]);
+  db.runSync('DELETE FROM subscriptions WHERE id = ?;', [id]);
 }
 
 export function clearLocalSubscriptionsForUser(userId: string): void {
-  db.runSync('DELETE FROM subscriptions_v2 WHERE userId = ?;', [userId]);
+  db.runSync('DELETE FROM subscriptions WHERE userId = ?;', [userId]);
   db.runSync('DELETE FROM user_settings WHERE userId = ?;', [userId]);
 }
 

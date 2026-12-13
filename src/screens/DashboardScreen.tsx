@@ -4,7 +4,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   SectionList,
-  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -29,7 +28,7 @@ import {
   toggleSubscriptionNotifications,
   updateUserSettingsAndReminders,
 } from '../services/subscriptionActions';
-import { buildSubscriptionsCsv } from '../utils/subscriptionCsv';
+import { exportSubscriptionsCsv } from '../services/csvExport';
 import { mapFirebaseError } from '../utils/subscriptionMath';
 import { summarizeSubscriptions } from '../utils/subscriptionSummary';
 import { CostSummaryCards } from '../components/dashboard/CostSummaryCards';
@@ -64,6 +63,7 @@ export function DashboardScreen({
   const [savingSettings, setSavingSettings] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [syncNote, setSyncNote] = useState('');
 
   // Render cached SQLite data right away so the dashboard works offline, then sync cloud updates
@@ -150,10 +150,13 @@ export function DashboardScreen({
   }
 
   async function handleExportCsv() {
-    await Share.share({
-      title: 'alle-abo-export.csv',
-      message: buildSubscriptionsCsv(subs),
-    });
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      await exportSubscriptionsCsv(subs);
+    } finally {
+      setExportingCsv(false);
+    }
   }
 
   async function handleDeleteAccount(password: string) {
@@ -253,6 +256,7 @@ export function DashboardScreen({
         visible={accountModalOpen}
         email={user.email}
         deleting={deleting}
+        exporting={exportingCsv}
         onOpenPrivacy={onOpenPrivacy}
         onExportCsv={handleExportCsv}
         onLogout={logoutUser}

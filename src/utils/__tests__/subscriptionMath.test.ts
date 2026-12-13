@@ -17,6 +17,11 @@ import {
   shiftYMD,
 } from '../subscriptionMath';
 import {
+  buildCsvExportFilename,
+  buildCsvFileContent,
+  buildSubscriptionsCsv,
+} from '../subscriptionCsv';
+import {
   WHEEL_ITEM_HEIGHT,
   buildLoopedWheelData,
   getCenteredWheelIndex,
@@ -190,6 +195,40 @@ const tests: [string, () => void][] = [
       assertEqual(shouldRecenterWheelIndex(hours.length - 10, 24), true);
       assertDeepEqual(getPreviewWheelValues(0, 24), [22, 23, 0, 1, 2]);
       assertDeepEqual(getPreviewWheelValues(59, 60), [57, 58, 59, 0, 1]);
+    },
+  ],
+  [
+    'CSV export builds dated filename, UTF-8 BOM file content, and escaped rows',
+    () => {
+      assertEqual(buildCsvExportFilename(new Date(2026, 11, 12)), 'alle-abo-export-2026-12-12.csv');
+      const csv = buildSubscriptionsCsv([
+        {
+          id: '1',
+          userId: 'u1',
+          name: 'Netflix "4K"',
+          price: 17.99,
+          cycle: 'monthly',
+          nextBillingDate: '2026-12-20',
+          renewalDate: '2026-12-20',
+          minTermMonths: null,
+          noticeDays: 0,
+          trackCancellation: 0,
+          isTrial: 0,
+          trialEndDate: null,
+          notificationsEnabled: 0,
+          customReminderDate: null,
+          reminderTime: '09:00',
+          calendarTime: '09:00',
+          calendarDuration: 30,
+          canceled: 0,
+          notificationId: null,
+          calendarEventId: null,
+        },
+      ]);
+      const lines = csv.split('\n');
+      assertEqual(lines.length, 2);
+      assertEqual(lines[1], '"Netflix ""4K""",17.99,monthly,2026-12-20,,,No,,No,,,Active');
+      assertEqual(buildCsvFileContent([]).startsWith('\uFEFFName,Price_EUR'), true);
     },
   ],
 ];
