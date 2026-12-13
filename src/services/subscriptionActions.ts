@@ -7,10 +7,12 @@ import type { SubscriptionFormValues } from '../utils/subscriptionFormHelpers';
 import { getEffectiveDeadlineYMD, hasCancellationTracking } from '../utils/subscriptionMath';
 import { deleteCalendarEvent, upsertCalendarEvent } from './calendar';
 import {
-  deleteAccountCompletely,
+  deleteAuthUser,
   deleteCloudSubscription,
+  deleteCloudUserData,
   fetchCloudSubscriptions,
   fetchUserSettings,
+  reauthenticateUser,
   saveUserSettings,
   upsertCloudSubscription,
 } from './firebase';
@@ -265,16 +267,18 @@ export async function updateUserSettingsAndReminders(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
-// Clean up device alerts and calendar events before erasing cloud and local account data
+// Re-authenticate first so a wrong password never wipes device alerts, then erase cloud, local, and auth data
 export async function eraseUserAccountAndLocalData(
   user: User,
   password: string,
   subs: Subscription[]
 ): Promise<void> {
+  await reauthenticateUser(user, password);
+  await deleteCloudUserData(user.uid);
   for (const item of subs) {
     await cancelScheduledNotification(item.notificationId);
     await deleteCalendarEvent(item.calendarEventId);
   }
-  await deleteAccountCompletely(user, password);
   clearLocalSubscriptionsForUser(user.uid);
+  await deleteAuthUser(user);
 }

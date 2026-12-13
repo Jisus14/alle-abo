@@ -216,15 +216,26 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
   });
 }
 
-// Re-authenticate first as required by Firebase, then wipe all Firestore docs before deleting the user
-export async function deleteAccountCompletely(user: User, currentPassword: string) {
+export async function reauthenticateUser(user: User, currentPassword: string): Promise<void> {
   if (!user.email) throw new Error('Account has no email address.');
 
   const credential = EmailAuthProvider.credential(user.email, currentPassword);
   await reauthenticateWithCredential(user, credential);
+}
 
-  const subSnap = await getDocs(collection(firestore, 'users', user.uid, 'subscriptions'));
+export async function deleteCloudUserData(userId: string): Promise<void> {
+  const subSnap = await getDocs(collection(firestore, 'users', userId, 'subscriptions'));
   await Promise.all(subSnap.docs.map((docSnap) => deleteDoc(docSnap.ref)));
-  await deleteDoc(doc(firestore, 'users', user.uid));
+  await deleteDoc(doc(firestore, 'users', userId));
+}
+
+export async function deleteAuthUser(user: User): Promise<void> {
   await deleteUser(user);
+}
+
+// Re-authenticate first as required by Firebase, then wipe all Firestore docs before deleting the user
+export async function deleteAccountCompletely(user: User, currentPassword: string) {
+  await reauthenticateUser(user, currentPassword);
+  await deleteCloudUserData(user.uid);
+  await deleteAuthUser(user);
 }
