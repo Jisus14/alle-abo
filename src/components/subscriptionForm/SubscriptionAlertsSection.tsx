@@ -1,28 +1,37 @@
-// Per-subscription notification schedule and device calendar sync controls.
+// Per-subscription notification schedule (FR-24 lead days, FR-25 charge alert) and calendar sync controls.
 
 import React from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import type { CalendarDuration } from '../../types/subscription';
+import {
+  CalendarDuration,
+  REMINDER_LEAD_DAYS_OPTIONS,
+  ReminderLeadDays,
+} from '../../types/subscription';
 import { CALENDAR_DURATION_OPTIONS } from '../../utils/subscriptionFormHelpers';
 import { formatLocalYMD } from '../../utils/subscriptionMath';
 
 interface Props {
   isTrial: boolean;
+  showCancellationControls: boolean;
   globalNotificationsEnabled: boolean;
   notificationsEnabled: boolean;
+  reminderLeadDays: ReminderLeadDays;
   useCustomReminderDate: boolean;
   customReminderDate: string;
   reminderTime: string;
   computedReminder: Date;
   reminderInPast: boolean;
+  chargeReminderEnabled: boolean;
+  computedChargeReminder: Date;
   syncCalendar: boolean;
   calendarTime: string;
   calendarDuration: CalendarDuration;
   onToggleNotifications: (value: boolean) => void;
-  onSelectAutoReminder: () => void;
+  onSelectLeadDays: (days: ReminderLeadDays) => void;
   onSelectCustomReminder: () => void;
   onPressCustomReminderDate: () => void;
   onPressReminderTime: () => void;
+  onToggleChargeReminder: (value: boolean) => void;
   onToggleSyncCalendar: (value: boolean) => void;
   onPressCalendarTime: () => void;
   onSelectCalendarDuration: (duration: CalendarDuration) => void;
@@ -30,29 +39,37 @@ interface Props {
 
 export function SubscriptionAlertsSection({
   isTrial,
+  showCancellationControls,
   globalNotificationsEnabled,
   notificationsEnabled,
+  reminderLeadDays,
   useCustomReminderDate,
   customReminderDate,
   reminderTime,
   computedReminder,
   reminderInPast,
+  chargeReminderEnabled,
+  computedChargeReminder,
   syncCalendar,
   calendarTime,
   calendarDuration,
   onToggleNotifications,
-  onSelectAutoReminder,
+  onSelectLeadDays,
   onSelectCustomReminder,
   onPressCustomReminderDate,
   onPressReminderTime,
+  onToggleChargeReminder,
   onToggleSyncCalendar,
   onPressCalendarTime,
   onSelectCalendarDuration,
 }: Props) {
+  const showTimePicker =
+    (showCancellationControls && notificationsEnabled) || (!isTrial && chargeReminderEnabled);
+
   return (
     <>
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Reminder Notification</Text>
+        <Text style={styles.sectionTitle}>Reminder Notifications</Text>
 
         {!globalNotificationsEnabled && (
           <Text style={styles.warnBanner}>
@@ -60,94 +77,130 @@ export function SubscriptionAlertsSection({
           </Text>
         )}
 
-        <View style={styles.switchRow}>
-          <Text style={styles.label}>Remind me to cancel</Text>
-          <Switch value={notificationsEnabled} onValueChange={onToggleNotifications} />
-        </View>
-
-        {notificationsEnabled && (
+        {showCancellationControls && (
           <>
-            <View style={styles.chipRow}>
-              <TouchableOpacity
-                style={[styles.chip, !useCustomReminderDate && styles.chipActive]}
-                onPress={onSelectAutoReminder}
-              >
-                <Text style={[styles.chipText, !useCustomReminderDate && styles.chipTextActive]}>
-                  {isTrial ? 'Auto (3d before)' : 'Auto (7d before)'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.chip, useCustomReminderDate && styles.chipActive]}
-                onPress={onSelectCustomReminder}
-              >
-                <Text style={[styles.chipText, useCustomReminderDate && styles.chipTextActive]}>
-                  Custom Date
-                </Text>
-              </TouchableOpacity>
+            <View style={styles.switchRow}>
+              <Text style={styles.label}>Remind me to cancel</Text>
+              <Switch value={notificationsEnabled} onValueChange={onToggleNotifications} />
             </View>
 
-            {useCustomReminderDate && (
-              <TouchableOpacity style={styles.pickerRow} onPress={onPressCustomReminderDate}>
-                <Text style={styles.label}>Reminder date</Text>
-                <Text style={styles.valueBadge}>{customReminderDate}</Text>
-              </TouchableOpacity>
-            )}
-
-            <TouchableOpacity style={styles.pickerRow} onPress={onPressReminderTime}>
-              <Text style={styles.label}>Reminder time</Text>
-              <Text style={styles.valueBadge}>{reminderTime}</Text>
-            </TouchableOpacity>
-
-            <Text style={reminderInPast ? styles.warnBanner : styles.previewText}>
-              {reminderInPast
-                ? `Scheduled time (${formatLocalYMD(computedReminder)} at ${reminderTime}) is in the past — pick a custom date/time to get alerted.`
-                : `Alert scheduled for ${formatLocalYMD(computedReminder)} at ${reminderTime}`}
-            </Text>
-          </>
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Device Calendar</Text>
-
-        <View style={styles.switchRow}>
-          <Text style={styles.label}>Inject deadline into device calendar</Text>
-          <Switch value={syncCalendar} onValueChange={onToggleSyncCalendar} />
-        </View>
-
-        {syncCalendar && (
-          <>
-            {/* Disable start time picker when duration is set to All-day */}
-            <TouchableOpacity
-              style={[styles.pickerRow, calendarDuration === 0 && styles.dimmed]}
-              disabled={calendarDuration === 0}
-              onPress={onPressCalendarTime}
-            >
-              <Text style={styles.label}>Calendar event time</Text>
-              <Text style={styles.valueBadge}>
-                {calendarDuration === 0 ? 'All-day' : calendarTime}
-              </Text>
-            </TouchableOpacity>
-
-            <View style={styles.chipRow}>
-              {CALENDAR_DURATION_OPTIONS.map((option) => {
-                const active = calendarDuration === option.value;
-                return (
+            {notificationsEnabled && (
+              <>
+                <Text style={styles.fieldLabel}>
+                  {isTrial ? 'Days before trial ends (or Custom)' : 'Days before deadline (or Custom)'}
+                </Text>
+                <View style={styles.chipRow}>
+                  {REMINDER_LEAD_DAYS_OPTIONS.map((days) => {
+                    const active = !useCustomReminderDate && reminderLeadDays === days;
+                    return (
+                      <TouchableOpacity
+                        key={days}
+                        style={[styles.chip, active && styles.chipActive]}
+                        onPress={() => onSelectLeadDays(days)}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          {days}d
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                   <TouchableOpacity
-                    key={option.value}
-                    style={[styles.chip, active && styles.chipActive]}
-                    onPress={() => onSelectCalendarDuration(option.value)}
+                    style={[styles.chip, useCustomReminderDate && styles.chipActive]}
+                    onPress={onSelectCustomReminder}
                   >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {option.label}
+                    <Text
+                      style={[styles.chipText, useCustomReminderDate && styles.chipTextActive]}
+                    >
+                      Custom
                     </Text>
                   </TouchableOpacity>
-                );
-              })}
-            </View>
+                </View>
+
+                {useCustomReminderDate && (
+                  <TouchableOpacity style={styles.pickerRow} onPress={onPressCustomReminderDate}>
+                    <Text style={styles.label}>Reminder date</Text>
+                    <Text style={styles.valueBadge}>{customReminderDate}</Text>
+                  </TouchableOpacity>
+                )}
+
+                <Text style={reminderInPast ? styles.warnBanner : styles.previewText}>
+                  {reminderInPast
+                    ? `Cancel alert (${formatLocalYMD(computedReminder)} at ${reminderTime}) is in the past — pick another lead time or custom date.`
+                    : `Cancel alert: ${formatLocalYMD(computedReminder)} at ${reminderTime}`}
+                </Text>
+              </>
+            )}
           </>
         )}
+
+        {!isTrial && (
+          <>
+            {showCancellationControls && <View style={styles.divider} />}
+            <View style={styles.switchRow}>
+              <View style={styles.labelCol}>
+                <Text style={styles.label}>2-day pre-charge reminder</Text>
+                <Text style={styles.hint}>Get alerted 2 days before the next billing charge.</Text>
+              </View>
+              <Switch value={chargeReminderEnabled} onValueChange={onToggleChargeReminder} />
+            </View>
+            {chargeReminderEnabled && !isNaN(computedChargeReminder.getTime()) && (
+              <Text style={styles.previewText}>
+                Charge alert: {formatLocalYMD(computedChargeReminder)} at {reminderTime}
+              </Text>
+            )}
+          </>
+        )}
+
+        {showTimePicker && (
+          <TouchableOpacity style={styles.pickerRow} onPress={onPressReminderTime}>
+            <Text style={styles.label}>Reminder time</Text>
+            <Text style={styles.valueBadge}>{reminderTime}</Text>
+          </TouchableOpacity>
+        )}
       </View>
+
+      {showCancellationControls && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Device Calendar</Text>
+
+          <View style={styles.switchRow}>
+            <Text style={styles.label}>Inject deadline into device calendar</Text>
+            <Switch value={syncCalendar} onValueChange={onToggleSyncCalendar} />
+          </View>
+
+          {syncCalendar && (
+            <>
+              <TouchableOpacity
+                style={[styles.pickerRow, calendarDuration === 0 && styles.dimmed]}
+                disabled={calendarDuration === 0}
+                onPress={onPressCalendarTime}
+              >
+                <Text style={styles.label}>Calendar event time</Text>
+                <Text style={styles.valueBadge}>
+                  {calendarDuration === 0 ? 'All-day' : calendarTime}
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.chipRow}>
+                {CALENDAR_DURATION_OPTIONS.map((option) => {
+                  const active = calendarDuration === option.value;
+                  return (
+                    <TouchableOpacity
+                      key={option.value}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => onSelectCalendarDuration(option.value)}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {option.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </>
+          )}
+        </View>
+      )}
     </>
   );
 }
@@ -166,14 +219,18 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
+  divider: { height: 1, backgroundColor: '#1e293b', marginVertical: 2 },
+  fieldLabel: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
   switchRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 10,
   },
+  labelCol: { flex: 1, gap: 2 },
   label: { color: '#f8fafc', fontSize: 14, fontWeight: '600' },
-  chipRow: { flexDirection: 'row', gap: 6 },
+  hint: { color: '#94a3b8', fontSize: 12, lineHeight: 16 },
+  chipRow: { flexDirection: 'row', gap: 5 },
   chip: {
     flex: 1,
     paddingVertical: 7,
@@ -182,7 +239,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   chipActive: { backgroundColor: '#38bdf8' },
-  chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
+  chipText: { color: '#cbd5e1', fontSize: 11, fontWeight: '700' },
   chipTextActive: { color: '#0f172a' },
   pickerRow: {
     flexDirection: 'row',

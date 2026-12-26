@@ -1,16 +1,29 @@
+// Basic subscription fields: name, Euro price, billing cycle, category (FR-19), and free-trial toggle.
+
 import React from 'react';
-import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import type { Cycle } from '../../types/subscription';
+import {
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SUBSCRIPTION_CATEGORIES } from '../../constants/categories';
+import type { Cycle, SubscriptionCategory } from '../../types/subscription';
 import { BILLING_CYCLES } from '../../utils/subscriptionFormHelpers';
 
 interface Props {
   name: string;
   price: string;
   cycle: Cycle;
+  category: SubscriptionCategory;
   isTrial: boolean;
   onChangeName: (value: string) => void;
   onChangePrice: (value: string) => void;
   onChangeCycle: (value: Cycle) => void;
+  onChangeCategory: (value: SubscriptionCategory) => void;
   onToggleTrial: (value: boolean) => void;
 }
 
@@ -18,10 +31,12 @@ export function SubscriptionBasicsSection({
   name,
   price,
   cycle,
+  category,
   isTrial,
   onChangeName,
   onChangePrice,
   onChangeCycle,
+  onChangeCategory,
   onToggleTrial,
 }: Props) {
   return (
@@ -57,6 +72,33 @@ export function SubscriptionBasicsSection({
             </Text>
           </TouchableOpacity>
         ))}
+      </View>
+
+      <View style={styles.categoryBlock}>
+        <Text style={styles.fieldLabel}>Category</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.categoryScroll}
+        >
+          {SUBSCRIPTION_CATEGORIES.map((cat) => {
+            const active = category === cat.id;
+            return (
+              <TouchableOpacity
+                key={cat.id}
+                style={[
+                  styles.categoryChip,
+                  active && { backgroundColor: cat.accentColor, borderColor: cat.accentColor },
+                ]}
+                onPress={() => onChangeCategory(cat.id)}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  {cat.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <View style={styles.switchRow}>
@@ -105,6 +147,17 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: '#38bdf8' },
   chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
   chipTextActive: { color: '#0f172a' },
+  categoryBlock: { gap: 6 },
+  fieldLabel: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
+  categoryScroll: { gap: 6, paddingRight: 4 },
+  categoryChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
   switchRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

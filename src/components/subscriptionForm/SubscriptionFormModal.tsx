@@ -1,4 +1,4 @@
-// Create/edit subscription modal combining basics, dates, alerts, and nested pickers.
+// Create/edit subscription modal combining basics, dates, extras, alerts, and nested pickers.
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -22,6 +22,7 @@ import {
   validateSubscriptionFormDraft,
 } from '../../utils/subscriptionFormHelpers';
 import {
+  computeChargeReminderDateTime,
   computeReminderDateTime,
   getDefaultReminderYMD,
   getEffectiveDeadlineYMD,
@@ -32,6 +33,7 @@ import { TimePickerModal } from '../pickers/TimePickerModal';
 import { SubscriptionAlertsSection } from './SubscriptionAlertsSection';
 import { SubscriptionBasicsSection } from './SubscriptionBasicsSection';
 import { SubscriptionDatesSection } from './SubscriptionDatesSection';
+import { SubscriptionDetailsExtrasSection } from './SubscriptionDetailsExtrasSection';
 
 export type { SubscriptionFormValues };
 
@@ -74,7 +76,6 @@ export function SubscriptionFormModal({
     setDraft((prev) => ({ ...prev, [key]: value }));
   }
 
-  // Build a lightweight preview object to show live deadline and past-reminder warnings before saving
   const showCancellationControls = draft.isTrial || draft.trackCancellation;
   const parsedNotice = Math.max(0, parseInt(draft.noticeDays, 10) || 0);
   const previewSub = {
@@ -82,6 +83,7 @@ export function SubscriptionFormModal({
     trialEndDate: draft.isTrial ? draft.trialEndDate : null,
     renewalDate: draft.isTrial ? draft.trialEndDate : draft.renewalDate,
     noticeDays: parsedNotice,
+    reminderLeadDays: draft.reminderLeadDays,
     customReminderDate: draft.useCustomReminderDate ? draft.customReminderDate : null,
     reminderTime: draft.reminderTime,
   };
@@ -89,6 +91,10 @@ export function SubscriptionFormModal({
   const effectiveDeadlineYMD = getEffectiveDeadlineYMD(previewSub);
   const defaultReminderYMD = getDefaultReminderYMD(previewSub);
   const computedReminder = computeReminderDateTime(previewSub, settings.defaultReminderTime);
+  const computedChargeReminder = computeChargeReminderDateTime(
+    { nextBillingDate: draft.nextBillingDate, reminderTime: draft.reminderTime },
+    settings.defaultReminderTime
+  );
   const reminderInPast =
     showCancellationControls &&
     draft.notificationsEnabled &&
@@ -140,89 +146,111 @@ export function SubscriptionFormModal({
     >
       <Text style={styles.title}>{isEdit ? 'Edit Subscription' : 'Add Subscription'}</Text>
 
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-          >
-            <SubscriptionBasicsSection
-              name={draft.name}
-              price={draft.price}
-              cycle={draft.cycle}
-              isTrial={draft.isTrial}
-              onChangeName={(val) => updateDraft('name', val)}
-              onChangePrice={(val) => updateDraft('price', val)}
-              onChangeCycle={(val) => updateDraft('cycle', val)}
-              onToggleTrial={(val) =>
-                setDraft((prev) => applyTrialToggleToDraft(prev, val, isEdit))
-              }
-            />
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <SubscriptionBasicsSection
+          name={draft.name}
+          price={draft.price}
+          cycle={draft.cycle}
+          category={draft.category}
+          isTrial={draft.isTrial}
+          onChangeName={(val) => updateDraft('name', val)}
+          onChangePrice={(val) => updateDraft('price', val)}
+          onChangeCycle={(val) => updateDraft('cycle', val)}
+          onChangeCategory={(val) => updateDraft('category', val)}
+          onToggleTrial={(val) =>
+            setDraft((prev) => applyTrialToggleToDraft(prev, val, isEdit))
+          }
+        />
 
-            <SubscriptionDatesSection
-              isTrial={draft.isTrial}
-              trackCancellation={draft.trackCancellation}
-              trialEndDate={draft.trialEndDate}
-              nextBillingDate={draft.nextBillingDate}
-              renewalDate={draft.renewalDate}
-              noticeDays={draft.noticeDays}
-              minTermMonths={draft.minTermMonths}
-              effectiveDeadlineYMD={effectiveDeadlineYMD}
-              onPressTrialEndDate={() => setDateTarget('trialEnd')}
-              onPressNextBillingDate={() => setDateTarget('nextBilling')}
-              onPressRenewalDate={() => setDateTarget('renewal')}
-              onChangeNoticeDays={(val) => updateDraft('noticeDays', val)}
-              onChangeMinTermMonths={(val) => updateDraft('minTermMonths', val)}
-              onToggleTrackCancellation={(val) =>
-                setDraft((prev) => applyTrackCancellationToggleToDraft(prev, val, isEdit))
-              }
-            />
+        <SubscriptionDatesSection
+          isTrial={draft.isTrial}
+          trackCancellation={draft.trackCancellation}
+          trialEndDate={draft.trialEndDate}
+          nextBillingDate={draft.nextBillingDate}
+          renewalDate={draft.renewalDate}
+          noticeDays={draft.noticeDays}
+          minTermMonths={draft.minTermMonths}
+          effectiveDeadlineYMD={effectiveDeadlineYMD}
+          onPressTrialEndDate={() => setDateTarget('trialEnd')}
+          onPressNextBillingDate={() => setDateTarget('nextBilling')}
+          onPressRenewalDate={() => setDateTarget('renewal')}
+          onChangeNoticeDays={(val) => updateDraft('noticeDays', val)}
+          onChangeMinTermMonths={(val) => updateDraft('minTermMonths', val)}
+          onToggleTrackCancellation={(val) =>
+            setDraft((prev) => applyTrackCancellationToggleToDraft(prev, val, isEdit))
+          }
+        />
 
-            {showCancellationControls && (
-              <SubscriptionAlertsSection
-                isTrial={draft.isTrial}
-                globalNotificationsEnabled={settings.notificationsEnabled}
-                notificationsEnabled={draft.notificationsEnabled}
-                useCustomReminderDate={draft.useCustomReminderDate}
-                customReminderDate={draft.customReminderDate}
-                reminderTime={draft.reminderTime}
-                computedReminder={computedReminder}
-                reminderInPast={reminderInPast}
-                syncCalendar={draft.syncCalendar}
-                calendarTime={draft.calendarTime}
-                calendarDuration={draft.calendarDuration}
-                onToggleNotifications={(val) => updateDraft('notificationsEnabled', val)}
-                onSelectAutoReminder={() => updateDraft('useCustomReminderDate', false)}
-                onSelectCustomReminder={() => {
-                  setDraft((prev) => ({
-                    ...prev,
-                    customReminderDate: prev.useCustomReminderDate
-                      ? prev.customReminderDate
-                      : defaultReminderYMD,
-                    useCustomReminderDate: true,
-                  }));
-                }}
-                onPressCustomReminderDate={() => setDateTarget('customReminder')}
-                onPressReminderTime={() => setTimeTarget('reminder')}
-                onToggleSyncCalendar={(val) => updateDraft('syncCalendar', val)}
-                onPressCalendarTime={() => setTimeTarget('calendar')}
-                onSelectCalendarDuration={(val) => updateDraft('calendarDuration', val)}
-              />
-            )}
-          </ScrollView>
+        <SubscriptionDetailsExtrasSection
+          cancelUrl={draft.cancelUrl}
+          notes={draft.notes}
+          isCanceled={initialSubscription?.canceled === 1}
+          contractEndDate={draft.contractEndDate}
+          onChangeCancelUrl={(val) => updateDraft('cancelUrl', val)}
+          onChangeNotes={(val) => updateDraft('notes', val)}
+          onPressContractEndDate={() => setDateTarget('contractEnd')}
+          onClearContractEndDate={() => updateDraft('contractEndDate', '')}
+        />
 
-          <View style={styles.footerRow}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={saving}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-              onPress={handleSubmit}
-              disabled={saving}
-            >
-              <Text style={styles.saveBtnText}>
-                {saving ? 'Saving...' : isEdit ? 'Save Changes' : '+ Add Subscription'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+        <SubscriptionAlertsSection
+          isTrial={draft.isTrial}
+          showCancellationControls={showCancellationControls}
+          globalNotificationsEnabled={settings.notificationsEnabled}
+          notificationsEnabled={draft.notificationsEnabled}
+          reminderLeadDays={draft.reminderLeadDays}
+          useCustomReminderDate={draft.useCustomReminderDate}
+          customReminderDate={draft.customReminderDate}
+          reminderTime={draft.reminderTime}
+          computedReminder={computedReminder}
+          reminderInPast={reminderInPast}
+          chargeReminderEnabled={draft.chargeReminderEnabled}
+          computedChargeReminder={computedChargeReminder}
+          syncCalendar={draft.syncCalendar}
+          calendarTime={draft.calendarTime}
+          calendarDuration={draft.calendarDuration}
+          onToggleNotifications={(val) => updateDraft('notificationsEnabled', val)}
+          onSelectLeadDays={(days) =>
+            setDraft((prev) => ({
+              ...prev,
+              reminderLeadDays: days,
+              useCustomReminderDate: false,
+            }))
+          }
+          onSelectCustomReminder={() => {
+            setDraft((prev) => ({
+              ...prev,
+              customReminderDate: prev.useCustomReminderDate
+                ? prev.customReminderDate
+                : defaultReminderYMD,
+              useCustomReminderDate: true,
+            }));
+          }}
+          onPressCustomReminderDate={() => setDateTarget('customReminder')}
+          onPressReminderTime={() => setTimeTarget('reminder')}
+          onToggleChargeReminder={(val) => updateDraft('chargeReminderEnabled', val)}
+          onToggleSyncCalendar={(val) => updateDraft('syncCalendar', val)}
+          onPressCalendarTime={() => setTimeTarget('calendar')}
+          onSelectCalendarDuration={(val) => updateDraft('calendarDuration', val)}
+        />
+      </ScrollView>
+
+      <View style={styles.footerRow}>
+        <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={saving}>
+          <Text style={styles.cancelBtnText}>Cancel</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.saveBtn, saving && { opacity: 0.6 }]}
+          onPress={handleSubmit}
+          disabled={saving}
+        >
+          <Text style={styles.saveBtnText}>
+            {saving ? 'Saving...' : isEdit ? 'Save Changes' : '+ Add Subscription'}
+          </Text>
+        </TouchableOpacity>
+      </View>
     </SpringModal>
   );
 }

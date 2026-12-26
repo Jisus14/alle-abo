@@ -1,7 +1,8 @@
-// Individual subscription row card with urgency highlight, deadline meta, and quick actions.
+// Individual subscription row card with category pill, urgency highlight, cancel link, and quick actions.
 
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { getCategoryMeta } from '../../constants/categories';
 import type { Subscription, UserSettings } from '../../types/subscription';
 import {
   computeReminderDateTime,
@@ -9,6 +10,7 @@ import {
   formatLocalYMD,
   getEffectiveDeadlineYMD,
   hasCancellationTracking,
+  sanitizeExternalUrl,
 } from '../../utils/subscriptionMath';
 
 interface Props {
@@ -29,17 +31,30 @@ export function SubscriptionCard({
   onDelete,
 }: Props) {
   const isTrial = subscription.isTrial === 1;
+  const isArchived = subscription.archived === 1;
+  const isCanceled = subscription.canceled === 1;
   const trackingDeadline = hasCancellationTracking(subscription);
   const deadlineYMD = getEffectiveDeadlineYMD(subscription);
   const remaining = daysUntil(deadlineYMD);
-  // Highlight tracked active subs in red once fewer than 14 days remain before the cancel deadline
-  const isUrgent = subscription.canceled === 0 && trackingDeadline && remaining < 14;
+  const isUrgent = !isCanceled && !isArchived && trackingDeadline && remaining < 14;
   const reminderDt = computeReminderDateTime(subscription, settings.defaultReminderTime);
   const reminderActive =
-    subscription.canceled === 0 &&
+    !isCanceled &&
+    !isArchived &&
     trackingDeadline &&
     settings.notificationsEnabled &&
     subscription.notificationsEnabled === 1;
+  const categoryMeta = getCategoryMeta(subscription.category);
+  const safeCancelUrl = sanitizeExternalUrl(subscription.cancelUrl);
+
+  async function handleOpenCancelUrl() {
+    if (!safeCancelUrl) return;
+    try {
+      await Linking.openURL(safeCancelUrl);
+    } catch {
+      Alert.alert('Could Not Open Link', 'Unable to open this URL on your device.');
+    }
+  }
 
   return (
     <TouchableOpacity
@@ -47,27 +62,43 @@ export function SubscriptionCard({
       onPress={() => onPressCard(subscription)}
       style={[
         styles.card,
-        isTrial && subscription.canceled === 0 && styles.cardTrial,
+        { borderLeftColor: categoryMeta.accentColor },
+        isTrial && !isCanceled && styles.cardTrial,
         isUrgent && styles.cardUrgent,
-        subscription.canceled === 1 && styles.cardCanceled,
+        (isCanceled || isArchived) && styles.cardCanceled,
       ]}
     >
       <View style={styles.cardTop}>
         <View style={styles.nameRow}>
           <Text style={styles.cardName}>{subscription.name}</Text>
-          {isTrial && subscription.canceled === 0 && (
+          <View style={[styles.categoryPill, { backgroundColor: categoryMeta.badgeBg }]}>
+            <Text style={[styles.categoryPillText, { color: categoryMeta.badgeText }]}>
+              {categoryMeta.label}
+            </Text>
+          </View>
+          {isTrial && !isCanceled && (
             <View style={styles.trialPill}>
               <Text style={styles.trialPillText}>FREE TRIAL</Text>
             </View>
           )}
-          {subscription.canceled === 1 && <Text style={styles.canceledTag}>(Canceled)</Text>}
+          {isArchived ? (
+            <Text style={styles.canceledTag}>(Archived)</Text>
+          ) : (
+            isCanceled && <Text style={styles.canceledTag}>(Canceled)</Text>
+          )}
         </View>
         <Text style={styles.cardPrice}>
           €{subscription.price.toFixed(2)} / {subscription.cycle}
         </Text>
       </View>
 
-      {isTrial && subscription.trialEndDate ? (
+      {isArchived || isCanceled ? (
+        <Text style={styles.cardMeta}>
+          {subscription.contractEndDate
+            ? `Contract ends: ${subscription.contractEndDate}`
+            : `Next billing was: ${subscription.nextBillingDate}`}
+        </Text>
+      ) : isTrial && subscription.trialEndDate ? (
         <Text style={styles.cardMeta}>
           Charged on: {subscription.trialEndDate} ({daysUntil(subscription.trialEndDate)}d)
           {subscription.noticeDays > 0 ? ` • Cancel by: ${deadlineYMD}` : ''}
@@ -84,20 +115,36 @@ export function SubscriptionCard({
 
       <Text style={styles.cardSubMeta}>
         {subscription.minTermMonths !== null ? `Min term: ${subscription.minTermMonths}m • ` : ''}
-        {!trackingDeadline
-          ? 'Tracker only • Tap to edit'
-          : reminderActive
-            ? `Alert: ${formatLocalYMD(reminderDt)} ${subscription.reminderTime}`
-            : subscription.canceled === 0
-              ? 'Alert: Muted'
-              : 'No active alert'}
-        {trackingDeadline && subscription.calendarEventId
+        {isArchived
+          ? 'Archived contract'
+          : !trackingDeadline
+            ? 'Tracker only'
+            : reminderActive
+              ? `Alert (${subscription.reminderLeadDays}d): ${formatLocalYMD(reminderDt)} ${subscription.reminderTime}`
+              : !isCanceled
+                ? 'Alert: Muted'
+                : 'No active alert'}
+        {!isCanceled && !isArchived && !isTrial && subscription.chargeReminderEnabled === 1
+          ? ' • 2d charge alert'
+          : ''}
+        {!isCanceled && !isArchived && trackingDeadline && subscription.calendarEventId
           ? ` • Cal: ${subscription.calendarDuration === 0 ? 'All-day' : subscription.calendarTime}`
           : ''}
       </Text>
 
+      {subscription.notes ? (
+        <Text style={styles.noteText} numberOfLines={1}>
+          Note: {subscription.notes}
+        </Text>
+      ) : null}
+
       <View style={styles.cardActions}>
-        {subscription.canceled === 0 && trackingDeadline && (
+        {safeCancelUrl && !isArchived && (
+          <TouchableOpacity onPress={handleOpenCancelUrl}>
+            <Text style={[styles.actionLink, styles.cancelPageLink]}>Cancel Page ↗</Text>
+          </TouchableOpacity>
+        )}
+        {!isCanceled && !isArchived && trackingDeadline && (
           <TouchableOpacity onPress={() => onToggleNotifications(subscription)}>
             <Text style={styles.actionLink}>
               {subscription.notificationsEnabled === 1 ? 'Mute Alert' : 'Enable Alert'}
@@ -106,7 +153,7 @@ export function SubscriptionCard({
         )}
         <TouchableOpacity onPress={() => onToggleCanceled(subscription)}>
           <Text style={styles.actionLink}>
-            {subscription.canceled === 1 ? 'Reactivate' : 'Mark Canceled'}
+            {isArchived ? 'Restore' : isCanceled ? 'Reactivate' : 'Mark Canceled'}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => onDelete(subscription)}>
@@ -129,10 +176,12 @@ const styles = StyleSheet.create({
   },
   cardTrial: { borderLeftColor: '#f59e0b' },
   cardUrgent: { borderLeftColor: '#ef4444' },
-  cardCanceled: { opacity: 0.6, borderLeftColor: '#64748b' },
+  cardCanceled: { opacity: 0.65, borderLeftColor: '#64748b' },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' },
   cardName: { color: '#f8fafc', fontSize: 16, fontWeight: '700' },
+  categoryPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10 },
+  categoryPillText: { fontSize: 10, fontWeight: '700' },
   trialPill: {
     backgroundColor: '#78350f',
     paddingHorizontal: 6,
@@ -143,8 +192,10 @@ const styles = StyleSheet.create({
   canceledTag: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
   cardPrice: { color: '#38bdf8', fontSize: 15, fontWeight: '600' },
   cardMeta: { color: '#cbd5e1', fontSize: 12 },
-  cardSubMeta: { color: '#94a3b8', fontSize: 11, marginBottom: 4 },
-  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 2 },
+  cardSubMeta: { color: '#94a3b8', fontSize: 11 },
+  noteText: { color: '#cbd5e1', fontSize: 11, fontStyle: 'italic' },
+  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 4 },
   actionLink: { color: '#60a5fa', fontSize: 13, fontWeight: '600' },
+  cancelPageLink: { color: '#38bdf8' },
   deleteAction: { color: '#f87171' },
 });
