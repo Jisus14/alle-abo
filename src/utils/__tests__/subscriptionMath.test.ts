@@ -1,8 +1,14 @@
 // Unit tests for local date/deadline math, summary/sorting/archive, CSV export, and time wheel.
 
 import type { Subscription } from '../../types/subscription';
+import { KNOWN_PROVIDERS, filterProviderPresets } from '../../constants/providers';
+import {
+  buildMonthSubscriptionEvents,
+  computeMonthBillingTotal,
+} from '../calendarEvents';
 import {
   addDaysYMD,
+  advanceAnchoredCycleYMD,
   computeChargeReminderDateTime,
   computeReminderDateTime,
   daysUntil,
@@ -16,6 +22,7 @@ import {
   isValidYMD,
   parseHHMM,
   parseLocalDateTime,
+  rollSubscriptionForward,
   sanitizeExternalUrl,
   shiftYMD,
   shouldAutoArchive,
@@ -67,6 +74,8 @@ function makeSub(overrides: Partial<Subscription> = {}): Subscription {
     category: 'streaming',
     nextBillingDate: '2026-12-20',
     renewalDate: '2026-12-20',
+    billingAnchorDay: 20,
+    renewalAnchorDay: 20,
     minTermMonths: null,
     noticeDays: 14,
     trackCancellation: 1,
@@ -347,6 +356,177 @@ const tests: [string, () => void][] = [
         '"Netflix ""4K""",streaming,17.99,monthly,2026-12-20,,,No,,No,,,,No,,"https://netflix.com/cancel","ID 42",Active'
       );
       assertEqual(buildCsvFileContent([]).startsWith('\uFEFFName,Category,Price_EUR'), true);
+    },
+  ],
+  [
+    'filterProviderPresets returns full list on empty query and filters by name or category (FR-28)',
+    () => {
+      assertEqual(filterProviderPresets('').length, KNOWN_PROVIDERS.length);
+      assertEqual(filterProviderPresets('   ').length, KNOWN_PROVIDERS.length);
+      const netflix = filterProviderPresets('netf');
+      assertEqual(netflix.length, 1);
+      assertEqual(netflix[0].name, 'Netflix');
+      assertEqual(netflix[0].category, 'streaming');
+      const mobile = filterProviderPresets('MOBILE');
+      assertEqual(mobile.length, 4);
+      assertEqual(mobile.every((p) => p.category === 'mobile'), true);
+      assertEqual(filterProviderPresets('nonexistent-xyz').length, 0);
+    },
+  ],
+  [
+    'buildMonthSubscriptionEvents & computeMonthBillingTotal project monthly/weekly bills, deadlines, and trial ends while excluding canceled/archived subs (FR-29)',
+    () => {
+      const subs: Subscription[] = [
+        makeSub({
+          id: 'm1',
+          name: 'Netflix',
+          price: 15,
+          cycle: 'monthly',
+          nextBillingDate: '2026-12-20',
+          renewalDate: '2026-12-20',
+          noticeDays: 10,
+          trackCancellation: 1,
+        }),
+        makeSub({
+          id: 'w1',
+          name: 'WeeklyBox',
+          price: 5,
+          cycle: 'weekly',
+          nextBillingDate: '2026-12-03',
+          renewalDate: '2026-12-03',
+          noticeDays: 0,
+          trackCancellation: 0,
+        }),
+        makeSub({
+          id: 't1',
+          name: 'FreeTrial',
+          price: 9.99,
+          cycle: 'monthly',
+          isTrial: 1,
+          trialEndDate: '2026-12-25',
+          renewalDate: '2026-12-25',
+          noticeDays: 3,
+        }),
+        makeSub({
+          id: 'c1',
+          name: 'CanceledSub',
+          price: 20,
+          nextBillingDate: '2026-12-15',
+          canceled: 1,
+        }),
+        makeSub({
+          id: 'a1',
+          name: 'ArchivedSub',
+          price: 30,
+          nextBillingDate: '2026-12-12',
+          canceled: 1,
+          archived: 1,
+        }),
+      ];
+
+      const events = buildMonthSubscriptionEvents(subs, 2026, 11); // December 2026
+      // Monthly bill on Dec 20 + deadline on Dec 10
+      const dec20 = events.get('2026-12-20') ?? [];
+      assertEqual(dec20.length, 1);
+      assertEqual(dec20[0].kind, 'billing');
+      const dec10 = events.get('2026-12-10') ?? [];
+      assertEqual(dec10.some((e) => e.subscription.id === 'm1' && e.kind === 'deadline'), true);
+      // Weekly bills: Dec 3, 10, 17, 24, 31 (5 x €5 = €25)
+      assertEqual(
+        events.get('2026-12-31')?.some((e) => e.subscription.id === 'w1' && e.kind === 'billing'),
+        true
+      );
+      // Trial end on Dec 25 + deadline on Dec 22
+      assertEqual(
+        events.get('2026-12-25')?.some((e) => e.subscription.id === 't1' && e.kind === 'trialEnd'),
+        true
+      );
+      assertEqual(
+        events.get('2026-12-22')?.some((e) => e.subscription.id === 't1' && e.kind === 'deadline'),
+        true
+      );
+      // Canceled & archived excluded
+      assertEqual(events.get('2026-12-15'), undefined);
+      assertEqual(events.get('2026-12-12'), undefined);
+      // Total due: 15 (monthly) + 25 (5 weekly) + 9.99 (trial end) = 49.99
+      assertEqual(Number(computeMonthBillingTotal(events).toFixed(2)), 49.99);
+    },
+  ],
+  [
+    'advanceAnchoredCycleYMD overflows short months to the 1st and restores saved anchor day',
+    () => {
+      // 30th across non-leap February: Jan 30 -> Mar 1 -> Mar 30 (does NOT skip March)
+      assertEqual(advanceAnchoredCycleYMD('2026-01-30', 'monthly', 30), '2026-03-01');
+      assertEqual(advanceAnchoredCycleYMD('2026-03-01', 'monthly', 30), '2026-03-30');
+      assertEqual(advanceAnchoredCycleYMD('2026-03-30', 'monthly', 30), '2026-04-30');
+      // 31st across Feb and Apr: Jan 31 -> Mar 1 -> Mar 31 -> May 1 -> May 31
+      assertEqual(advanceAnchoredCycleYMD('2026-01-31', 'monthly', 31), '2026-03-01');
+      assertEqual(advanceAnchoredCycleYMD('2026-03-01', 'monthly', 31), '2026-03-31');
+      assertEqual(advanceAnchoredCycleYMD('2026-03-31', 'monthly', 31), '2026-05-01');
+      assertEqual(advanceAnchoredCycleYMD('2026-05-01', 'monthly', 31), '2026-05-31');
+      // Actual 1st-of-month anchor advances normally without treating Mar 1 as an overflow
+      assertEqual(advanceAnchoredCycleYMD('2026-03-01', 'monthly', 1), '2026-04-01');
+    },
+  ],
+  [
+    'advanceAnchoredCycleYMD handles leap years for Feb 29 anchor day',
+    () => {
+      // Yearly Feb 29 overflows to Mar 1 in non-leap years and returns to Feb 29 in 2028
+      assertEqual(advanceAnchoredCycleYMD('2024-02-29', 'yearly', 29), '2025-03-01');
+      assertEqual(advanceAnchoredCycleYMD('2025-03-01', 'yearly', 29), '2026-03-01');
+      assertEqual(advanceAnchoredCycleYMD('2026-03-01', 'yearly', 29), '2027-03-01');
+      assertEqual(advanceAnchoredCycleYMD('2027-03-01', 'yearly', 29), '2028-02-29');
+      // Monthly 29th lands on Feb 29 in leap year 2028, Mar 1 in non-leap 2026
+      assertEqual(advanceAnchoredCycleYMD('2028-01-29', 'monthly', 29), '2028-02-29');
+      assertEqual(advanceAnchoredCycleYMD('2026-01-29', 'monthly', 29), '2026-03-01');
+    },
+  ],
+  [
+    'rollSubscriptionForward auto-advances past recurring billing & deadline dates and leaves trials/canceled/archived untouched',
+    () => {
+      const today = new Date(2026, 11, 26, 12, 0, 0); // 2026-12-26
+      // Past 12.12 deadline rolls forward to 2027-01-12 while keeping anchorDay 12
+      const pastTracked = makeSub({
+        id: 'r1',
+        cycle: 'monthly',
+        nextBillingDate: '2026-12-12',
+        renewalDate: '2026-12-12',
+        billingAnchorDay: 12,
+        renewalAnchorDay: 12,
+        noticeDays: 0,
+        trackCancellation: 1,
+        customReminderDate: '2026-12-05',
+      });
+      const rolledTracked = rollSubscriptionForward(pastTracked, today);
+      assertEqual(rolledTracked.changed, true);
+      assertEqual(rolledTracked.subscription.nextBillingDate, '2027-01-12');
+      assertEqual(rolledTracked.subscription.renewalDate, '2027-01-12');
+      assertEqual(rolledTracked.subscription.billingAnchorDay, 12);
+      assertEqual(rolledTracked.subscription.customReminderDate, null);
+
+      // Tracked sub whose renewal is still in the future (2027-01-05) but notice deadline (2026-12-22) passed rolls to 2027-02-05
+      const pastNotice = makeSub({
+        id: 'r2',
+        cycle: 'monthly',
+        nextBillingDate: '2027-01-05',
+        renewalDate: '2027-01-05',
+        billingAnchorDay: 5,
+        renewalAnchorDay: 5,
+        noticeDays: 14,
+        trackCancellation: 1,
+      });
+      const rolledNotice = rollSubscriptionForward(pastNotice, today);
+      assertEqual(rolledNotice.changed, true);
+      assertEqual(rolledNotice.subscription.nextBillingDate, '2027-01-05');
+      assertEqual(rolledNotice.subscription.renewalDate, '2027-02-05');
+
+      // Free trial, canceled, and archived subs never auto-roll
+      const trial = makeSub({ id: 't', isTrial: 1, trialEndDate: '2026-12-10', renewalDate: '2026-12-10', nextBillingDate: '2026-12-10' });
+      const canceled = makeSub({ id: 'c', canceled: 1, nextBillingDate: '2026-12-10', renewalDate: '2026-12-10' });
+      const archived = makeSub({ id: 'a', canceled: 1, archived: 1, nextBillingDate: '2026-12-10', renewalDate: '2026-12-10' });
+      assertEqual(rollSubscriptionForward(trial, today).changed, false);
+      assertEqual(rollSubscriptionForward(canceled, today).changed, false);
+      assertEqual(rollSubscriptionForward(archived, today).changed, false);
     },
   ],
 ];
