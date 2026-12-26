@@ -7,6 +7,7 @@ import type { SubscriptionFormValues } from '../utils/subscriptionFormHelpers';
 import {
   getEffectiveDeadlineYMD,
   hasCancellationTracking,
+  rollSubscriptionForward,
   shouldAutoArchive,
 } from '../utils/subscriptionMath';
 import { deleteCalendarEvent, upsertCalendarEvent } from './calendar';
@@ -62,6 +63,51 @@ export async function runAutoArchiveSweep(userId: string): Promise<Subscription[
   return getLocalSubscriptions(userId);
 }
 
+// Advance past recurring billing/deadline dates using each sub's saved anchor day
+export async function runCycleRolloverSweep(
+  userId: string,
+  settings: UserSettings
+): Promise<Subscription[]> {
+  const currentSubs = getLocalSubscriptions(userId);
+  for (const item of currentSubs) {
+    const { subscription: rolled, changed } = rollSubscriptionForward(item);
+    if (!changed) continue;
+
+    await cancelAllAlertsForSubscription(item);
+    const trackingDeadline = hasCancellationTracking(rolled);
+    const notificationId = trackingDeadline
+      ? await scheduleSubscriptionReminder(rolled, settings)
+      : null;
+    const chargeNotificationId = await scheduleChargeReminder(rolled, settings);
+
+    let calendarEventId: string | null = item.calendarEventId;
+    if (calendarEventId && trackingDeadline) {
+      calendarEventId = await upsertCalendarEvent(calendarEventId, {
+        subName: rolled.name,
+        subPrice: rolled.price,
+        eventDateYMD: getEffectiveDeadlineYMD(rolled),
+        startTime: rolled.calendarTime,
+        durationMins: rolled.calendarDuration,
+        isTrial: false,
+        trialEndDate: null,
+        renewalDate: rolled.renewalDate,
+      });
+    }
+
+    const updated: Subscription = {
+      ...rolled,
+      notificationId,
+      chargeNotificationId,
+      calendarEventId,
+    };
+    upsertLocalSubscription(updated);
+    try {
+      await upsertCloudSubscription(updated);
+    } catch {}
+  }
+  return getLocalSubscriptions(userId);
+}
+
 // Replay offline-delete tombstones, pull cloud data without resurrecting deletes, and reschedule alerts
 export async function syncUserDataFromCloud(
   userId: string,
@@ -103,8 +149,9 @@ export async function syncUserDataFromCloud(
       });
     }
 
-    const afterArchive = await runAutoArchiveSweep(userId);
-    const rescheduled = await rescheduleAllNotifications(afterArchive, activeSettings);
+    await runAutoArchiveSweep(userId);
+    const afterRollover = await runCycleRolloverSweep(userId, activeSettings);
+    const rescheduled = await rescheduleAllNotifications(afterRollover, activeSettings);
     for (const [id, ids] of rescheduled.entries()) {
       updateLocalNotificationIds(id, ids.notificationId, ids.chargeNotificationId);
     }
@@ -115,8 +162,9 @@ export async function syncUserDataFromCloud(
       syncNote: 'Synced (EU Cloud)',
     };
   } catch {
+    await runAutoArchiveSweep(userId);
     return {
-      subscriptions: await runAutoArchiveSweep(userId),
+      subscriptions: await runCycleRolloverSweep(userId, fallbackSettings),
       settings: fallbackSettings,
       syncNote: 'Offline Mode (Cached)',
     };
@@ -154,6 +202,8 @@ export async function saveSubscriptionWithAlerts(
     category: values.category,
     nextBillingDate: values.nextBillingDate,
     renewalDate: values.renewalDate,
+    billingAnchorDay: values.billingAnchorDay,
+    renewalAnchorDay: values.renewalAnchorDay,
     minTermMonths: values.minTermMonths,
     noticeDays: values.noticeDays,
     trackCancellation: values.trackCancellation,
