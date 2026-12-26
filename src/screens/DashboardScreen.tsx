@@ -1,7 +1,7 @@
 // Main subscription dashboard: loads local SQLite data first, then syncs with Firestore.
 
 import React, { useEffect, useState } from 'react';
-import { Alert, SectionList, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { Alert, SectionList, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { User } from 'firebase/auth';
@@ -17,6 +17,7 @@ import {
   deleteSubscriptionCompletely,
   eraseUserAccountAndLocalData,
   runAutoArchiveSweep,
+  runCycleRolloverSweep,
   saveSubscriptionWithAlerts,
   syncUserDataFromCloud,
   toggleSubscriptionCanceledState,
@@ -33,9 +34,12 @@ import {
 import { CostSummaryCards } from '../components/dashboard/CostSummaryCards';
 import { DashboardFilterBar } from '../components/dashboard/DashboardFilterBar';
 import { DashboardHeader } from '../components/dashboard/DashboardHeader';
+import { DashboardQuickActions } from '../components/dashboard/DashboardQuickActions';
 import { SubscriptionCard } from '../components/dashboard/SubscriptionCard';
 import { AccountModal } from '../components/modals/AccountModal';
+import { CalendarOverviewModal } from '../components/modals/CalendarOverviewModal';
 import { CancelContractModal } from '../components/modals/CancelContractModal';
+import { CategoryStatsModal } from '../components/modals/CategoryStatsModal';
 import { SettingsModal } from '../components/modals/SettingsModal';
 import {
   SubscriptionFormModal,
@@ -66,6 +70,8 @@ export function DashboardScreen({
   const [savingForm, setSavingForm] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
@@ -79,7 +85,9 @@ export function DashboardScreen({
     setupNotifications();
     setSyncNote('Syncing...');
 
-    runAutoArchiveSweep(user.uid).then(setSubs);
+    runAutoArchiveSweep(user.uid)
+      .then(() => runCycleRolloverSweep(user.uid, localSettings))
+      .then(setSubs);
     syncUserDataFromCloud(user.uid, localSettings).then((result) => {
       setSettings(result.settings);
       setSubs(result.subscriptions);
@@ -225,9 +233,11 @@ export function DashboardScreen({
         trialPotentialMonthly={summary.trialPotentialMonthly}
       />
 
-      <TouchableOpacity style={styles.addBtn} onPress={openAddModal}>
-        <Text style={styles.addBtnText}>+ Add Subscription</Text>
-      </TouchableOpacity>
+      <DashboardQuickActions
+        onPressAdd={openAddModal}
+        onPressCalendar={() => setCalendarModalOpen(true)}
+        onPressStats={() => setStatsModalOpen(true)}
+      />
 
       <DashboardFilterBar
         categoryFilter={categoryFilter}
@@ -286,6 +296,23 @@ export function DashboardScreen({
         onClose={() => setCancelingSub(null)}
       />
 
+      <CalendarOverviewModal
+        visible={calendarModalOpen}
+        subscriptions={subs}
+        onSelectSubscription={openEditModal}
+        onClose={() => setCalendarModalOpen(false)}
+      />
+
+      <CategoryStatsModal
+        visible={statsModalOpen}
+        subscriptions={subs}
+        onSelectCategory={(cat) => {
+          setShowArchive(false);
+          setCategoryFilter(cat);
+        }}
+        onClose={() => setStatsModalOpen(false)}
+      />
+
       <SettingsModal
         visible={settingsModalOpen}
         settings={settings}
@@ -312,14 +339,6 @@ export function DashboardScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0f172a', paddingHorizontal: 16, paddingTop: 12 },
-  addBtn: {
-    backgroundColor: '#22c55e',
-    padding: 13,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  addBtnText: { color: '#052e16', fontWeight: '700', fontSize: 15 },
   listContent: { paddingBottom: 32 },
   sectionHeader: {
     color: '#94a3b8',
