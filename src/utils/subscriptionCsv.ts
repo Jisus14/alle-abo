@@ -3,6 +3,11 @@
 import type { Subscription } from '../types/subscription';
 import { formatLocalYMD, hasCancellationTracking } from './subscriptionMath';
 
+function escapeCsvField(value: string | null | undefined): string {
+  if (!value) return '';
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
 export function buildCsvExportFilename(now: Date = new Date()): string {
   return `alle-abo-export-${formatLocalYMD(now)}.csv`;
 }
@@ -14,14 +19,17 @@ export function buildCsvFileContent(subscriptions: Subscription[]): string {
 
 export function buildSubscriptionsCsv(subscriptions: Subscription[]): string {
   const header =
-    'Name,Price_EUR,Cycle,NextBillingDate,RenewalDate,MinTermMonths,TrackCancellation,NoticeDays,IsTrial,TrialEndDate,ReminderTime,Status';
+    'Name,Category,Price_EUR,Cycle,NextBillingDate,RenewalDate,MinTermMonths,TrackCancellation,NoticeDays,IsTrial,TrialEndDate,ReminderLeadDays,ReminderTime,ChargeReminder,ContractEndDate,CancelUrl,Notes,Status';
   const lines = subscriptions.map((subscription) => {
-    // Escape quotes inside subscription names so CSV columns stay intact
-    const escapedName = `"${subscription.name.replace(/"/g, '""')}"`;
-    const status = subscription.canceled ? 'Canceled' : 'Active';
+    const status = subscription.archived
+      ? 'Archived'
+      : subscription.canceled
+        ? 'Canceled'
+        : 'Active';
     const tracking = hasCancellationTracking(subscription);
     return [
-      escapedName,
+      escapeCsvField(subscription.name),
+      subscription.category,
       subscription.price.toFixed(2),
       subscription.cycle,
       subscription.nextBillingDate,
@@ -31,7 +39,12 @@ export function buildSubscriptionsCsv(subscriptions: Subscription[]): string {
       tracking ? subscription.noticeDays : '',
       subscription.isTrial ? 'Yes' : 'No',
       subscription.trialEndDate ?? '',
+      tracking ? subscription.reminderLeadDays : '',
       tracking ? subscription.reminderTime : '',
+      subscription.chargeReminderEnabled ? 'Yes' : 'No',
+      subscription.contractEndDate ?? '',
+      escapeCsvField(subscription.cancelUrl),
+      escapeCsvField(subscription.notes),
       status,
     ].join(',');
   });

@@ -3,7 +3,9 @@
 import type {
   CalendarDuration,
   Cycle,
+  ReminderLeadDays,
   Subscription,
+  SubscriptionCategory,
   UserSettings,
 } from '../types/subscription';
 import {
@@ -12,14 +14,21 @@ import {
   formatLocalYMD,
   getDefaultReminderYMD,
   isValidYMD,
+  sanitizeExternalUrl,
 } from './subscriptionMath';
 
-export type SubscriptionDateField = 'trialEnd' | 'nextBilling' | 'renewal' | 'customReminder';
+export type SubscriptionDateField =
+  | 'trialEnd'
+  | 'nextBilling'
+  | 'renewal'
+  | 'customReminder'
+  | 'contractEnd';
 
 export interface SubscriptionFormValues {
   name: string;
   price: number;
   cycle: Cycle;
+  category: SubscriptionCategory;
   nextBillingDate: string;
   renewalDate: string;
   minTermMonths: number | null;
@@ -27,9 +36,14 @@ export interface SubscriptionFormValues {
   trackCancellation: number;
   isTrial: number;
   trialEndDate: string | null;
+  cancelUrl: string | null;
+  notes: string | null;
+  contractEndDate: string | null;
   notificationsEnabled: number;
+  reminderLeadDays: ReminderLeadDays;
   customReminderDate: string | null;
   reminderTime: string;
+  chargeReminderEnabled: number;
   syncCalendar: boolean;
   calendarTime: string;
   calendarDuration: CalendarDuration;
@@ -39,6 +53,7 @@ export interface SubscriptionFormDraft {
   name: string;
   price: string;
   cycle: Cycle;
+  category: SubscriptionCategory;
   isTrial: boolean;
   trackCancellation: boolean;
   trialEndDate: string;
@@ -46,10 +61,15 @@ export interface SubscriptionFormDraft {
   nextBillingDate: string;
   minTermMonths: string;
   noticeDays: string;
+  cancelUrl: string;
+  notes: string;
+  contractEndDate: string;
   notificationsEnabled: boolean;
+  reminderLeadDays: ReminderLeadDays;
   useCustomReminderDate: boolean;
   customReminderDate: string;
   reminderTime: string;
+  chargeReminderEnabled: boolean;
   syncCalendar: boolean;
   calendarTime: string;
   calendarDuration: CalendarDuration;
@@ -77,6 +97,7 @@ export function buildInitialSubscriptionFormDraft(
       name: initialSubscription.name,
       price: String(initialSubscription.price),
       cycle: initialSubscription.cycle,
+      category: initialSubscription.category,
       isTrial: initialSubscription.isTrial === 1,
       trackCancellation: initialSubscription.trackCancellation === 1,
       trialEndDate: initialSubscription.trialEndDate || defaultTrialEndDate(),
@@ -87,11 +108,16 @@ export function buildInitialSubscriptionFormDraft(
           ? String(initialSubscription.minTermMonths)
           : '',
       noticeDays: String(initialSubscription.noticeDays),
+      cancelUrl: initialSubscription.cancelUrl ?? '',
+      notes: initialSubscription.notes ?? '',
+      contractEndDate: initialSubscription.contractEndDate ?? '',
       notificationsEnabled: initialSubscription.notificationsEnabled === 1,
+      reminderLeadDays: initialSubscription.reminderLeadDays,
       useCustomReminderDate: !!initialSubscription.customReminderDate,
       customReminderDate:
         initialSubscription.customReminderDate || getDefaultReminderYMD(initialSubscription),
       reminderTime: initialSubscription.reminderTime || settings.defaultReminderTime,
+      chargeReminderEnabled: initialSubscription.chargeReminderEnabled === 1,
       syncCalendar: !!initialSubscription.calendarEventId,
       calendarTime: initialSubscription.calendarTime || settings.defaultCalendarTime,
       calendarDuration: initialSubscription.calendarDuration,
@@ -105,6 +131,7 @@ export function buildInitialSubscriptionFormDraft(
     name: '',
     price: '',
     cycle: 'monthly',
+    category: 'other',
     isTrial: false,
     trackCancellation: false,
     trialEndDate: defTrial,
@@ -112,15 +139,21 @@ export function buildInitialSubscriptionFormDraft(
     nextBillingDate: defRenewal,
     minTermMonths: '',
     noticeDays: '14',
+    cancelUrl: '',
+    notes: '',
+    contractEndDate: '',
     notificationsEnabled: true,
+    reminderLeadDays: 7,
     useCustomReminderDate: false,
     customReminderDate: getDefaultReminderYMD({
       isTrial: 0,
       trialEndDate: null,
       renewalDate: defRenewal,
       noticeDays: 14,
+      reminderLeadDays: 7,
     }),
     reminderTime: settings.defaultReminderTime,
+    chargeReminderEnabled: settings.defaultChargeReminder,
     syncCalendar: settings.defaultSyncCalendar,
     calendarTime: settings.defaultCalendarTime,
     calendarDuration: settings.defaultCalendarDuration,
@@ -165,6 +198,24 @@ export function validateSubscriptionFormDraft(
     };
   }
 
+  const sanitizedUrl = sanitizeExternalUrl(draft.cancelUrl);
+  if (sanitizedUrl === undefined) {
+    return {
+      ok: false,
+      title: 'Invalid cancellation URL',
+      message: 'Enter a valid http:// or https:// cancellation page link, or leave it blank.',
+    };
+  }
+
+  const trimmedContractEnd = draft.contractEndDate.trim();
+  if (trimmedContractEnd !== '' && !isValidYMD(trimmedContractEnd)) {
+    return {
+      ok: false,
+      title: 'Invalid contract end date',
+      message: 'Please select a valid contract end date or clear it.',
+    };
+  }
+
   const effectiveNextBilling = draft.isTrial ? draft.trialEndDate : draft.nextBillingDate;
   const effectiveRenewal = draft.isTrial
     ? draft.trialEndDate
@@ -192,12 +243,15 @@ export function validateSubscriptionFormDraft(
     };
   }
 
+  const trimmedNotes = draft.notes.trim();
+
   return {
     ok: true,
     values: {
       name: trimmedName,
       price: parsedPrice,
       cycle: draft.cycle,
+      category: draft.category,
       nextBillingDate: effectiveNextBilling,
       renewalDate: effectiveRenewal,
       minTermMonths: parsedMinTerm,
@@ -205,12 +259,17 @@ export function validateSubscriptionFormDraft(
       trackCancellation: showCancellationControls ? 1 : 0,
       isTrial: draft.isTrial ? 1 : 0,
       trialEndDate: draft.isTrial ? draft.trialEndDate : null,
+      cancelUrl: sanitizedUrl,
+      notes: trimmedNotes === '' ? null : trimmedNotes,
+      contractEndDate: trimmedContractEnd === '' ? null : trimmedContractEnd,
       notificationsEnabled: showCancellationControls && draft.notificationsEnabled ? 1 : 0,
+      reminderLeadDays: draft.reminderLeadDays,
       customReminderDate:
         showCancellationControls && draft.useCustomReminderDate
           ? draft.customReminderDate
           : null,
       reminderTime: draft.reminderTime,
+      chargeReminderEnabled: !draft.isTrial && draft.chargeReminderEnabled ? 1 : 0,
       syncCalendar: showCancellationControls && draft.syncCalendar,
       calendarTime: draft.calendarTime,
       calendarDuration: draft.calendarDuration,
@@ -218,17 +277,20 @@ export function validateSubscriptionFormDraft(
   };
 }
 
-// Adjust default notice period and reminder preview when switching free trial on or off
+// Adjust default notice period, lead days, and reminder preview when switching free trial on or off
 export function applyTrialToggleToDraft(
   prev: SubscriptionFormDraft,
   nextIsTrial: boolean,
   isEdit: boolean
 ): SubscriptionFormDraft {
   let nextNoticeDays = prev.noticeDays;
-  if (nextIsTrial && prev.noticeDays === '14' && !isEdit) {
-    nextNoticeDays = '0';
-  } else if (!nextIsTrial && prev.noticeDays === '0' && !isEdit) {
-    nextNoticeDays = '14';
+  let nextLeadDays = prev.reminderLeadDays;
+  if (nextIsTrial && !isEdit) {
+    if (prev.noticeDays === '14') nextNoticeDays = '0';
+    if (prev.reminderLeadDays === 7) nextLeadDays = 3;
+  } else if (!nextIsTrial && !isEdit) {
+    if (prev.noticeDays === '0') nextNoticeDays = '14';
+    if (prev.reminderLeadDays === 3) nextLeadDays = 7;
   }
 
   const nextCustomReminder =
@@ -238,6 +300,7 @@ export function applyTrialToggleToDraft(
           trialEndDate: prev.trialEndDate,
           renewalDate: prev.trialEndDate,
           noticeDays: 0,
+          reminderLeadDays: nextLeadDays,
         })
       : prev.customReminderDate;
 
@@ -245,6 +308,7 @@ export function applyTrialToggleToDraft(
     ...prev,
     isTrial: nextIsTrial,
     noticeDays: nextNoticeDays,
+    reminderLeadDays: nextLeadDays,
     customReminderDate: nextCustomReminder,
   };
 }
@@ -287,6 +351,8 @@ export function applyPickedDateToDraft(
       };
     case 'customReminder':
       return { ...prev, customReminderDate: ymd };
+    case 'contractEnd':
+      return { ...prev, contractEndDate: ymd };
     default:
       return prev;
   }
@@ -305,6 +371,11 @@ export function getDatePickerMetadata(
       return { value: draft.renewalDate, title: 'Contract Renewal Date' };
     case 'customReminder':
       return { value: draft.customReminderDate, title: 'Custom Reminder Date' };
+    case 'contractEnd':
+      return {
+        value: draft.contractEndDate || draft.renewalDate || formatLocalYMD(new Date()),
+        title: 'Contract End Date',
+      };
     default:
       return { value: formatLocalYMD(new Date()), title: 'Select Date' };
   }
