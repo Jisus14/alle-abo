@@ -1,13 +1,26 @@
-// Shared subscription types and fallback normalizers for local/cloud data.
+// Shared subscription, category, reminder, and user-settings types with safe normalizers.
 
 export type Cycle = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
-// 0 means all-day calendar event, otherwise duration in minutes
 export type CalendarDuration = 30 | 60 | 0;
+
+export type SubscriptionCategory =
+  | 'streaming'
+  | 'music'
+  | 'fitness'
+  | 'news'
+  | 'software'
+  | 'mobile'
+  | 'other';
+
+export type ReminderLeadDays = 1 | 3 | 7 | 14 | 30;
+
+export const REMINDER_LEAD_DAYS_OPTIONS: readonly ReminderLeadDays[] = [1, 3, 7, 14, 30];
 
 export interface UserSettings {
   notificationsEnabled: boolean;
   defaultReminderTime: string;
+  defaultChargeReminder: boolean;
   defaultSyncCalendar: boolean;
   defaultCalendarTime: string;
   defaultCalendarDuration: CalendarDuration;
@@ -16,18 +29,19 @@ export interface UserSettings {
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   notificationsEnabled: true,
   defaultReminderTime: '09:00',
+  defaultChargeReminder: false,
   defaultSyncCalendar: true,
   defaultCalendarTime: '09:00',
   defaultCalendarDuration: 60,
 };
 
-// Boolean flags are stored as 0 or 1 to match SQLite columns directly
 export interface Subscription {
   id: string;
   userId: string;
   name: string;
   price: number;
   cycle: Cycle;
+  category: SubscriptionCategory;
   nextBillingDate: string;
   renewalDate: string;
   minTermMonths: number | null;
@@ -35,14 +49,50 @@ export interface Subscription {
   trackCancellation: number;
   isTrial: number;
   trialEndDate: string | null;
+  cancelUrl: string | null;
+  notes: string | null;
+  contractEndDate: string | null;
+  archived: number;
   notificationsEnabled: number;
+  reminderLeadDays: ReminderLeadDays;
   customReminderDate: string | null;
   reminderTime: string;
+  chargeReminderEnabled: number;
   calendarTime: string;
   calendarDuration: CalendarDuration;
   canceled: number;
   notificationId: string | null;
+  chargeNotificationId: string | null;
   calendarEventId: string | null;
+}
+
+const VALID_CATEGORIES = new Set<SubscriptionCategory>([
+  'streaming',
+  'music',
+  'fitness',
+  'news',
+  'software',
+  'mobile',
+  'other',
+]);
+
+export function normalizeCategory(value: unknown): SubscriptionCategory {
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase() as SubscriptionCategory;
+    if (VALID_CATEGORIES.has(lower)) return lower;
+  }
+  return 'other';
+}
+
+export function normalizeReminderLeadDays(
+  value: unknown,
+  fallback: ReminderLeadDays = 7
+): ReminderLeadDays {
+  const num = Number(value);
+  if (num === 1 || num === 3 || num === 7 || num === 14 || num === 30) {
+    return num;
+  }
+  return fallback;
 }
 
 export function normalizeCalendarDuration(value: unknown): CalendarDuration {
@@ -61,7 +111,6 @@ export function normalizeHHMM(value: unknown, fallback = '09:00'): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-// Guard against missing or malformed fields when loading older local or cloud settings
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_USER_SETTINGS };
   const obj = raw as Record<string, unknown>;
@@ -74,6 +123,10 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
       obj.defaultReminderTime,
       DEFAULT_USER_SETTINGS.defaultReminderTime
     ),
+    defaultChargeReminder:
+      typeof obj.defaultChargeReminder === 'boolean'
+        ? obj.defaultChargeReminder
+        : DEFAULT_USER_SETTINGS.defaultChargeReminder,
     defaultSyncCalendar:
       typeof obj.defaultSyncCalendar === 'boolean'
         ? obj.defaultSyncCalendar

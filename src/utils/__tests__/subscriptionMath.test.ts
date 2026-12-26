@@ -1,7 +1,9 @@
-// Unit tests for local date/deadline math and time wheel wrapping.
+// Unit tests for local date/deadline math, summary/sorting/archive, CSV export, and time wheel.
 
+import type { Subscription } from '../../types/subscription';
 import {
   addDaysYMD,
+  computeChargeReminderDateTime,
   computeReminderDateTime,
   daysUntil,
   formatHHMM,
@@ -14,13 +16,19 @@ import {
   isValidYMD,
   parseHHMM,
   parseLocalDateTime,
+  sanitizeExternalUrl,
   shiftYMD,
+  shouldAutoArchive,
 } from '../subscriptionMath';
 import {
   buildCsvExportFilename,
   buildCsvFileContent,
   buildSubscriptionsCsv,
 } from '../subscriptionCsv';
+import {
+  computeCategoryBreakdown,
+  summarizeSubscriptions,
+} from '../subscriptionSummary';
 import {
   WHEEL_ITEM_HEIGHT,
   buildLoopedWheelData,
@@ -49,6 +57,40 @@ function assertDeepEqual<T>(actual: T, expected: T, message?: string): void {
   }
 }
 
+function makeSub(overrides: Partial<Subscription> = {}): Subscription {
+  return {
+    id: '1',
+    userId: 'u1',
+    name: 'Netflix',
+    price: 15,
+    cycle: 'monthly',
+    category: 'streaming',
+    nextBillingDate: '2026-12-20',
+    renewalDate: '2026-12-20',
+    minTermMonths: null,
+    noticeDays: 14,
+    trackCancellation: 1,
+    isTrial: 0,
+    trialEndDate: null,
+    cancelUrl: null,
+    notes: null,
+    contractEndDate: null,
+    archived: 0,
+    notificationsEnabled: 1,
+    reminderLeadDays: 7,
+    customReminderDate: null,
+    reminderTime: '09:00',
+    chargeReminderEnabled: 0,
+    calendarTime: '09:00',
+    calendarDuration: 60,
+    canceled: 0,
+    notificationId: null,
+    chargeNotificationId: null,
+    calendarEventId: null,
+    ...overrides,
+  };
+}
+
 const tests: [string, () => void][] = [
   [
     'formatLocalYMD & parseLocalDateTime preserve exact local date and time without UTC shift',
@@ -71,7 +113,7 @@ const tests: [string, () => void][] = [
     },
   ],
   [
-    'getMonthlyCost normalizes all billing cycles accurately (FR-16)',
+    'getMonthlyCost normalizes all billing cycles accurately (FR-11)',
     () => {
       assertEqual(getMonthlyCost(12, 'monthly'), 12);
       assertEqual(getMonthlyCost(120, 'yearly'), 10);
@@ -80,7 +122,7 @@ const tests: [string, () => void][] = [
     },
   ],
   [
-    'getDeadlineDate & getEffectiveDeadlineYMD compute deadlines for regular & trial subs (FR-09, FR-21)',
+    'getDeadlineDate & getEffectiveDeadlineYMD compute deadlines for regular & trial subs (FR-08, FR-12)',
     () => {
       const deadline = getDeadlineDate('2026-12-20', 14, '19:30');
       assertEqual(formatLocalYMD(deadline), '2026-12-06');
@@ -109,7 +151,7 @@ const tests: [string, () => void][] = [
     },
   ],
   [
-    'computeReminderDateTime handles 7d default (FR-22), 3d trial default (FR-23), and custom overrides',
+    'computeReminderDateTime handles lead-day presets (FR-13, FR-14, FR-24) and custom overrides',
     () => {
       const regularSub = {
         isTrial: 0,
@@ -120,6 +162,9 @@ const tests: [string, () => void][] = [
         reminderTime: '18:15',
       };
       assertEqual(getDefaultReminderYMD(regularSub), '2026-11-29');
+      assertEqual(getDefaultReminderYMD({ ...regularSub, reminderLeadDays: 14 }), '2026-11-22');
+      assertEqual(getDefaultReminderYMD({ ...regularSub, reminderLeadDays: 1 }), '2026-12-05');
+
       const regDt = computeReminderDateTime(regularSub, '09:00');
       assertEqual(formatLocalYMD(regDt), '2026-11-29');
       assertEqual(regDt.getHours(), 18);
@@ -146,6 +191,55 @@ const tests: [string, () => void][] = [
       assertEqual(formatLocalYMD(customDt), '2026-12-14');
       assertEqual(customDt.getHours(), 20);
       assertEqual(customDt.getMinutes(), 5);
+    },
+  ],
+  [
+    'computeChargeReminderDateTime schedules 2 days before next billing date (FR-25)',
+    () => {
+      const dt = computeChargeReminderDateTime(
+        { nextBillingDate: '2026-12-20', reminderTime: '10:30' },
+        '09:00'
+      );
+      assertEqual(formatLocalYMD(dt), '2026-12-18');
+      assertEqual(dt.getHours(), 10);
+      assertEqual(dt.getMinutes(), 30);
+    },
+  ],
+  [
+    'shouldAutoArchive only archives canceled subs whose contractEndDate has passed (FR-21b)',
+    () => {
+      const today = new Date(2026, 11, 26, 12, 0, 0);
+      assertEqual(
+        shouldAutoArchive({ canceled: 1, archived: 0, contractEndDate: '2026-12-26' }, today),
+        true
+      );
+      assertEqual(
+        shouldAutoArchive({ canceled: 1, archived: 0, contractEndDate: '2026-12-27' }, today),
+        false
+      );
+      assertEqual(
+        shouldAutoArchive({ canceled: 1, archived: 0, contractEndDate: null }, today),
+        false
+      );
+      assertEqual(
+        shouldAutoArchive({ canceled: 0, archived: 0, contractEndDate: '2026-12-20' }, today),
+        false
+      );
+      assertEqual(
+        shouldAutoArchive({ canceled: 1, archived: 1, contractEndDate: '2026-12-20' }, today),
+        false
+      );
+    },
+  ],
+  [
+    'sanitizeExternalUrl allows http/https links and rejects unsafe schemes (FR-20)',
+    () => {
+      assertEqual(sanitizeExternalUrl(''), null);
+      assertEqual(sanitizeExternalUrl('https://netflix.com/cancel'), 'https://netflix.com/cancel');
+      assertEqual(sanitizeExternalUrl('spotify.com/account'), 'https://spotify.com/account');
+      assertEqual(sanitizeExternalUrl('javascript:alert(1)'), undefined);
+      assertEqual(sanitizeExternalUrl('file:///etc/passwd'), undefined);
+      assertEqual(sanitizeExternalUrl('not a url'), undefined);
     },
   ],
   [
@@ -176,6 +270,37 @@ const tests: [string, () => void][] = [
     },
   ],
   [
+    'summarizeSubscriptions & computeCategoryBreakdown filter, sort, separate archives, and sum totals (FR-11, FR-21b, FR-23, FR-30)',
+    () => {
+      const subs: Subscription[] = [
+        makeSub({ id: 'a', name: 'Spotify', price: 10, category: 'music', renewalDate: '2027-01-20', noticeDays: 7 }),
+        makeSub({ id: 'b', name: 'McFIT', price: 30, category: 'fitness', renewalDate: '2027-01-10', noticeDays: 14 }),
+        makeSub({ id: 'c', name: 'OldGym', price: 40, category: 'fitness', canceled: 1, archived: 1, contractEndDate: '2026-12-01' }),
+        makeSub({ id: 'd', name: 'AppleTV', price: 9.99, category: 'streaming', isTrial: 1, trialEndDate: '2027-01-05' }),
+      ];
+
+      const summary = summarizeSubscriptions(subs, { sortBy: 'priceDesc' });
+      assertEqual(summary.totalMonthly, 40);
+      assertEqual(summary.totalYearly, 480);
+      assertEqual(summary.activeTrialCount, 1);
+      assertEqual(summary.archivedCount, 1);
+      assertEqual(summary.sections[0].data[0].name, 'McFIT');
+
+      const filtered = summarizeSubscriptions(subs, { categoryFilter: 'music' });
+      assertEqual(filtered.sections.length, 1);
+      assertEqual(filtered.sections[0].data.length, 1);
+      assertEqual(filtered.sections[0].data[0].name, 'Spotify');
+
+      const breakdown = computeCategoryBreakdown(subs);
+      assertEqual(breakdown.length, 2);
+      assertEqual(breakdown[0].category, 'fitness');
+      assertEqual(breakdown[0].monthlyTotal, 30);
+      assertEqual(breakdown[0].percentage, 75);
+      assertEqual(breakdown[1].category, 'music');
+      assertEqual(breakdown[1].percentage, 25);
+    },
+  ],
+  [
     'timeWheel helpers loop hours and minutes cleanly around the middle cycle',
     () => {
       const hours = buildLoopedWheelData(24);
@@ -202,33 +327,26 @@ const tests: [string, () => void][] = [
     () => {
       assertEqual(buildCsvExportFilename(new Date(2026, 11, 12)), 'alle-abo-export-2026-12-12.csv');
       const csv = buildSubscriptionsCsv([
-        {
-          id: '1',
-          userId: 'u1',
+        makeSub({
           name: 'Netflix "4K"',
           price: 17.99,
-          cycle: 'monthly',
+          category: 'streaming',
           nextBillingDate: '2026-12-20',
           renewalDate: '2026-12-20',
-          minTermMonths: null,
           noticeDays: 0,
           trackCancellation: 0,
-          isTrial: 0,
-          trialEndDate: null,
           notificationsEnabled: 0,
-          customReminderDate: null,
-          reminderTime: '09:00',
-          calendarTime: '09:00',
-          calendarDuration: 30,
-          canceled: 0,
-          notificationId: null,
-          calendarEventId: null,
-        },
+          cancelUrl: 'https://netflix.com/cancel',
+          notes: 'ID 42',
+        }),
       ]);
       const lines = csv.split('\n');
       assertEqual(lines.length, 2);
-      assertEqual(lines[1], '"Netflix ""4K""",17.99,monthly,2026-12-20,,,No,,No,,,Active');
-      assertEqual(buildCsvFileContent([]).startsWith('\uFEFFName,Price_EUR'), true);
+      assertEqual(
+        lines[1],
+        '"Netflix ""4K""",streaming,17.99,monthly,2026-12-20,,,No,,No,,,,No,,"https://netflix.com/cancel","ID 42",Active'
+      );
+      assertEqual(buildCsvFileContent([]).startsWith('\uFEFFName,Category,Price_EUR'), true);
     },
   ],
 ];

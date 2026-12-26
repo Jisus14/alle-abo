@@ -1,13 +1,7 @@
 // Main subscription dashboard: loads local SQLite data first, then syncs with Firestore.
 
 import React, { useEffect, useState } from 'react';
-import {
-  Alert,
-  SectionList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-} from 'react-native';
+import { Alert, SectionList, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { User } from 'firebase/auth';
@@ -22,6 +16,7 @@ import { scheduleTestNotification, setupNotifications } from '../services/notifi
 import {
   deleteSubscriptionCompletely,
   eraseUserAccountAndLocalData,
+  runAutoArchiveSweep,
   saveSubscriptionWithAlerts,
   syncUserDataFromCloud,
   toggleSubscriptionCanceledState,
@@ -30,11 +25,17 @@ import {
 } from '../services/subscriptionActions';
 import { exportSubscriptionsCsv } from '../services/csvExport';
 import { mapFirebaseError } from '../utils/subscriptionMath';
-import { summarizeSubscriptions } from '../utils/subscriptionSummary';
+import {
+  CategoryFilter,
+  SortOption,
+  summarizeSubscriptions,
+} from '../utils/subscriptionSummary';
 import { CostSummaryCards } from '../components/dashboard/CostSummaryCards';
+import { DashboardFilterBar } from '../components/dashboard/DashboardFilterBar';
 import { DashboardHeader } from '../components/dashboard/DashboardHeader';
 import { SubscriptionCard } from '../components/dashboard/SubscriptionCard';
 import { AccountModal } from '../components/modals/AccountModal';
+import { CancelContractModal } from '../components/modals/CancelContractModal';
 import { SettingsModal } from '../components/modals/SettingsModal';
 import {
   SubscriptionFormModal,
@@ -56,8 +57,12 @@ export function DashboardScreen({
 }: Props) {
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('deadline');
+  const [showArchive, setShowArchive] = useState(false);
   const [formVisible, setFormVisible] = useState(false);
   const [editingSub, setEditingSub] = useState<Subscription | null>(null);
+  const [cancelingSub, setCancelingSub] = useState<Subscription | null>(null);
   const [savingForm, setSavingForm] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -74,6 +79,7 @@ export function DashboardScreen({
     setupNotifications();
     setSyncNote('Syncing...');
 
+    runAutoArchiveSweep(user.uid).then(setSubs);
     syncUserDataFromCloud(user.uid, localSettings).then((result) => {
       setSettings(result.settings);
       setSubs(result.subscriptions);
@@ -124,8 +130,20 @@ export function DashboardScreen({
     setSyncNote(result.syncNote);
   }
 
+  // Prompt for optional contract end date when marking active sub canceled (FR-21a); reactivate immediately
   async function handleToggleCanceled(sub: Subscription) {
+    if (sub.canceled === 0 && sub.archived === 0) {
+      setCancelingSub(sub);
+      return;
+    }
     const result = await toggleSubscriptionCanceledState(user.uid, sub, settings);
+    setSubs(result.subscriptions);
+    if (result.syncNote) setSyncNote(result.syncNote);
+  }
+
+  async function handleConfirmCancel(sub: Subscription, contractEndDate: string | null) {
+    setCancelingSub(null);
+    const result = await toggleSubscriptionCanceledState(user.uid, sub, settings, contractEndDate);
     setSubs(result.subscriptions);
     if (result.syncNote) setSyncNote(result.syncNote);
   }
@@ -182,7 +200,12 @@ export function DashboardScreen({
     }
   }
 
-  const summary = summarizeSubscriptions(subs);
+  const summary = summarizeSubscriptions(subs, { categoryFilter, sortBy });
+  const visibleSections = showArchive
+    ? summary.archivedSubs.length > 0
+      ? [{ title: `Archive (${summary.archivedSubs.length})`, data: summary.archivedSubs }]
+      : []
+    : summary.sections;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
@@ -206,14 +229,28 @@ export function DashboardScreen({
         <Text style={styles.addBtnText}>+ Add Subscription</Text>
       </TouchableOpacity>
 
+      <DashboardFilterBar
+        categoryFilter={categoryFilter}
+        sortBy={sortBy}
+        showArchive={showArchive}
+        archivedCount={summary.archivedCount}
+        onChangeCategory={setCategoryFilter}
+        onChangeSort={setSortBy}
+        onToggleArchive={() => setShowArchive((prev) => !prev)}
+      />
+
       <SectionList
-        sections={summary.sections}
+        sections={visibleSections}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <Text style={styles.empty}>
-            No subscriptions yet. Tap &quot;+ Add Subscription&quot; to add your first one.
+            {showArchive
+              ? 'No archived subscriptions yet.'
+              : categoryFilter !== 'all'
+                ? 'No subscriptions in this category.'
+                : 'No subscriptions yet. Tap "+ Add Subscription" to add your first one.'}
           </Text>
         }
         renderSectionHeader={({ section }) => (
@@ -241,6 +278,12 @@ export function DashboardScreen({
           setFormVisible(false);
           setEditingSub(null);
         }}
+      />
+
+      <CancelContractModal
+        subscription={cancelingSub}
+        onConfirm={handleConfirmCancel}
+        onClose={() => setCancelingSub(null)}
       />
 
       <SettingsModal
@@ -274,7 +317,7 @@ const styles = StyleSheet.create({
     padding: 13,
     borderRadius: 10,
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   addBtnText: { color: '#052e16', fontWeight: '700', fontSize: 15 },
   listContent: { paddingBottom: 32 },
@@ -284,8 +327,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
-    marginTop: 6,
+    marginTop: 4,
     marginBottom: 8,
   },
-  empty: { color: '#94a3b8', textAlign: 'center', marginTop: 32, lineHeight: 20 },
+  empty: { color: '#94a3b8', textAlign: 'center', marginTop: 28, lineHeight: 20 },
 });

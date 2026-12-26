@@ -1,9 +1,10 @@
-// Local notification scheduling and Android channel setup.
+// Local notification scheduling for cancellation deadlines, trial ends, and 2-day charge reminders.
 
 import { Alert, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import type { Subscription, UserSettings } from '../types/subscription';
 import {
+  computeChargeReminderDateTime,
   computeReminderDateTime,
   getEffectiveDeadlineYMD,
   hasCancellationTracking,
@@ -20,6 +21,11 @@ const LEGACY_CHANNEL_IDS = [
   'alle-abo-reminders-v4',
   'alle-abo-reminders-v5',
 ];
+
+export interface ScheduledSubscriptionNotificationIds {
+  notificationId: string | null;
+  chargeNotificationId: string | null;
+}
 
 // Show banners and play sound even when a reminder arrives while the app is open
 export function configureNotificationHandler(): void {
@@ -81,7 +87,7 @@ export async function scheduleTestNotification(): Promise<void> {
   Alert.alert('Scheduled', 'Alert will fire in 5 seconds.');
 }
 
-// Skip scheduling if muted, canceled, tracker-only, or the reminder time has already passed
+// Schedule cancellation deadline (FR-13/FR-24) or free-trial end (FR-14) local notification
 export async function scheduleSubscriptionReminder(
   sub: Subscription,
   settings: UserSettings
@@ -90,7 +96,8 @@ export async function scheduleSubscriptionReminder(
     !settings.notificationsEnabled ||
     !hasCancellationTracking(sub) ||
     sub.notificationsEnabled === 0 ||
-    sub.canceled === 1
+    sub.canceled === 1 ||
+    sub.archived === 1
   ) {
     return null;
   }
@@ -131,6 +138,49 @@ export async function scheduleSubscriptionReminder(
   });
 }
 
+// FR-25: Schedule optional local alert 2 days before a regular billing charge
+export async function scheduleChargeReminder(
+  sub: Subscription,
+  settings: UserSettings
+): Promise<string | null> {
+  if (
+    !settings.notificationsEnabled ||
+    sub.chargeReminderEnabled === 0 ||
+    sub.isTrial === 1 ||
+    sub.canceled === 1 ||
+    sub.archived === 1
+  ) {
+    return null;
+  }
+
+  const triggerDate = computeChargeReminderDateTime(sub, settings.defaultReminderTime);
+  if (isNaN(triggerDate.getTime()) || triggerDate.getTime() <= Date.now()) {
+    return null;
+  }
+
+  if (!(await setupNotifications())) {
+    return null;
+  }
+
+  return Notifications.scheduleNotificationAsync({
+    content: {
+      title: `Upcoming charge: ${sub.name}`,
+      body: `€${sub.price.toFixed(2)} will be billed on ${sub.nextBillingDate}.`,
+      sound: true,
+      vibrate: VIBRATION_PATTERN,
+      priority: Notifications.AndroidNotificationPriority.HIGH,
+      sticky: true,
+      autoDismiss: false,
+      data: { subscriptionId: sub.id },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: triggerDate,
+      channelId: CHANNEL_ID,
+    },
+  });
+}
+
 export async function cancelScheduledNotification(notificationId: string | null): Promise<void> {
   if (!notificationId) return;
   try {
@@ -138,25 +188,28 @@ export async function cancelScheduledNotification(notificationId: string | null)
   } catch {}
 }
 
-// Cancel all existing alerts and reschedule active ones after cloud sync or settings changes
+export async function cancelAllAlertsForSubscription(
+  sub: Pick<Subscription, 'notificationId' | 'chargeNotificationId'>
+): Promise<void> {
+  await cancelScheduledNotification(sub.notificationId);
+  await cancelScheduledNotification(sub.chargeNotificationId);
+}
+
+// Cancel all existing alerts and reschedule active deadline + charge reminders
 export async function rescheduleAllNotifications(
   subs: Subscription[],
   settings: UserSettings
-): Promise<Map<string, string | null>> {
-  const result = new Map<string, string | null>();
+): Promise<Map<string, ScheduledSubscriptionNotificationIds>> {
+  const result = new Map<string, ScheduledSubscriptionNotificationIds>();
 
   for (const sub of subs) {
-    await cancelScheduledNotification(sub.notificationId);
-    if (
-      settings.notificationsEnabled &&
-      hasCancellationTracking(sub) &&
-      sub.notificationsEnabled === 1 &&
-      sub.canceled === 0
-    ) {
-      const nextId = await scheduleSubscriptionReminder(sub, settings);
-      result.set(sub.id, nextId);
+    await cancelAllAlertsForSubscription(sub);
+    if (settings.notificationsEnabled && sub.canceled === 0 && sub.archived === 0) {
+      const notificationId = await scheduleSubscriptionReminder(sub, settings);
+      const chargeNotificationId = await scheduleChargeReminder(sub, settings);
+      result.set(sub.id, { notificationId, chargeNotificationId });
     } else {
-      result.set(sub.id, null);
+      result.set(sub.id, { notificationId: null, chargeNotificationId: null });
     }
   }
 

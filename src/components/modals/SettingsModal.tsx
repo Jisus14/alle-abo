@@ -91,6 +91,21 @@ export function SettingsModal({
             <Text style={styles.valueBadge}>{draft.defaultReminderTime}</Text>
           </TouchableOpacity>
 
+          <View style={styles.switchRow}>
+            <View style={styles.labelCol}>
+              <Text style={styles.label}>2-day pre-charge reminder</Text>
+              <Text style={styles.hint}>
+                Pre-enable billing reminders 2 days before each regular charge for new subs.
+              </Text>
+            </View>
+            <Switch
+              value={draft.defaultChargeReminder}
+              onValueChange={(val) =>
+                setDraft((prev) => ({ ...prev, defaultChargeReminder: val }))
+              }
+            />
+          </View>
+
           <TouchableOpacity style={styles.testBtn} onPress={onTestNotification}>
             <Text style={styles.testBtnText}>Send 5s Test Notification</Text>
           </TouchableOpacity>

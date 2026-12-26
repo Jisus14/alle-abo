@@ -1,6 +1,6 @@
-// Timezone-safe local date helpers plus cost and reminder deadline math.
+// Pure date, cost, deadline, auto-archive, URL, and reminder math in local timezone.
 
-import type { Cycle, Subscription } from '../types/subscription';
+import type { Cycle, ReminderLeadDays, Subscription } from '../types/subscription';
 import { normalizeHHMM } from '../types/subscription';
 
 function pad(n: number): string {
@@ -11,7 +11,6 @@ export function formatLocalYMD(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-// Reject rollover dates like Feb 30 by checking the constructed Date matches the input
 export function isValidYMD(ymd: string | null | undefined): ymd is string {
   if (!ymd || typeof ymd !== 'string') return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
@@ -38,7 +37,6 @@ export function formatHHMM(hours: number, minutes: number): string {
   return `${pad(clampedH)}:${pad(clampedM)}`;
 }
 
-// Parse YYYY-MM-DD in local time instead of Date.parse so UTC offsets don't shift the day
 export function parseLocalDateTime(ymd: string, hhmm = '00:00'): Date {
   if (!isValidYMD(ymd)) return new Date(NaN);
   const [year, month, day] = ymd.split('-').map(Number);
@@ -46,7 +44,6 @@ export function parseLocalDateTime(ymd: string, hhmm = '00:00'): Date {
   return new Date(year, month - 1, day, hours, minutes, 0, 0);
 }
 
-// Anchor at local noon when adding days so DST changes don't skip or repeat a day
 export function addDaysYMD(ymd: string, deltaDays: number): string {
   const d = parseLocalDateTime(ymd, '12:00');
   if (isNaN(d.getTime())) return ymd;
@@ -54,7 +51,7 @@ export function addDaysYMD(ymd: string, deltaDays: number): string {
   return formatLocalYMD(d);
 }
 
-// Shift a date by days/months/years and clamp month-end dates, e.g. Jan 31 + 1m -> Feb 28
+// Clamps month-end days safely (e.g. Jan 31 + 1m -> Feb 28) instead of overflowing
 export function shiftYMD(
   ymd: string,
   offset: { days?: number; months?: number; years?: number }
@@ -89,7 +86,6 @@ export function defaultTrialEndDate(now: Date = new Date()): string {
   return formatLocalYMD(d);
 }
 
-// Convert any billing cycle to its monthly equivalent for the summary totals
 export function getMonthlyCost(price: number, cycle: Cycle): number {
   switch (cycle) {
     case 'weekly':
@@ -112,7 +108,6 @@ export function getDeadlineDate(
   return parseLocalDateTime(deadlineYMD, hhmm);
 }
 
-// Free trials always track a deadline; paid subs only do when cancellation tracking is on
 export function hasCancellationTracking(
   sub: Pick<Subscription, 'isTrial' | 'trackCancellation'>
 ): boolean {
@@ -126,14 +121,17 @@ export function getEffectiveDeadlineYMD(
   return addDaysYMD(baseDate, -(sub.noticeDays || 0));
 }
 
-// 3 days before trial end, or 7 days before a regular cancellation deadline
 export function getDefaultReminderYMD(
-  sub: Pick<Subscription, 'isTrial' | 'trialEndDate' | 'renewalDate' | 'noticeDays'>
+  sub: Pick<Subscription, 'isTrial' | 'trialEndDate' | 'renewalDate' | 'noticeDays'> & {
+    reminderLeadDays?: ReminderLeadDays;
+  }
 ): string {
   if (sub.isTrial === 1 && sub.trialEndDate) {
-    return addDaysYMD(sub.trialEndDate, -3);
+    const leadDays = sub.reminderLeadDays ?? 3;
+    return addDaysYMD(sub.trialEndDate, -leadDays);
   }
-  return addDaysYMD(getEffectiveDeadlineYMD(sub), -7);
+  const leadDays = sub.reminderLeadDays ?? 7;
+  return addDaysYMD(getEffectiveDeadlineYMD(sub), -leadDays);
 }
 
 export function computeReminderDateTime(
@@ -145,7 +143,7 @@ export function computeReminderDateTime(
     | 'noticeDays'
     | 'customReminderDate'
     | 'reminderTime'
-  >,
+  > & { reminderLeadDays?: ReminderLeadDays },
   defaultReminderTime = '09:00'
 ): Date {
   const targetYMD =
@@ -156,7 +154,49 @@ export function computeReminderDateTime(
   return parseLocalDateTime(targetYMD, time);
 }
 
-// Compare calendar days at local midnight so time-of-day doesn't skew the countdown
+// FR-25: 2 days before the next regular billing date at the configured reminder time
+export function computeChargeReminderDateTime(
+  sub: Pick<Subscription, 'nextBillingDate' | 'reminderTime'>,
+  defaultReminderTime = '09:00'
+): Date {
+  const targetYMD = addDaysYMD(sub.nextBillingDate, -2);
+  const time = normalizeHHMM(sub.reminderTime, defaultReminderTime);
+  return parseLocalDateTime(targetYMD, time);
+}
+
+// FR-21b: Move canceled subscriptions into Archive once their recorded contract end date passes
+export function shouldAutoArchive(
+  sub: Pick<Subscription, 'canceled' | 'archived' | 'contractEndDate'>,
+  now: Date = new Date()
+): boolean {
+  if (sub.canceled !== 1 || sub.archived === 1) return false;
+  if (!isValidYMD(sub.contractEndDate)) return false;
+  return sub.contractEndDate <= formatLocalYMD(now);
+}
+
+// Validate external cancellation links; returns null if empty, undefined if unsafe/invalid
+export function sanitizeExternalUrl(raw: string | null | undefined): string | null | undefined {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (/\s/.test(trimmed)) return undefined;
+
+  const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  const candidate = hasExplicitScheme ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    if (!parsed.hostname || !parsed.hostname.includes('.')) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 export function daysUntil(target: string | Date, now: Date = new Date()): number {
   const targetDate =
     typeof target === 'string'
@@ -167,7 +207,6 @@ export function daysUntil(target: string | Date, now: Date = new Date()): number
   return Math.round((targetDate.getTime() - todayMidnight.getTime()) / msPerDay);
 }
 
-// Turn raw Firebase auth error codes into readable alert messages
 export function mapFirebaseError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('auth/invalid-email')) return 'Please enter a valid email address.';
