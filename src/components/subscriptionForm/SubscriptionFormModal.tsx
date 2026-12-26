@@ -151,11 +151,20 @@ export function SubscriptionFormModal({
         keyboardShouldPersistTaps="handled"
       >
         <SubscriptionBasicsSection
+          isEdit={isEdit}
           name={draft.name}
           price={draft.price}
           cycle={draft.cycle}
           category={draft.category}
           isTrial={draft.isTrial}
+          onSelectProvider={(preset) =>
+            setDraft((prev) => ({
+              ...prev,
+              name: preset.name,
+              category: preset.category,
+              cancelUrl: prev.cancelUrl.trim() ? prev.cancelUrl : preset.cancelUrl,
+            }))
+          }
           onChangeName={(val) => updateDraft('name', val)}
           onChangePrice={(val) => updateDraft('price', val)}
           onChangeCycle={(val) => updateDraft('cycle', val)}

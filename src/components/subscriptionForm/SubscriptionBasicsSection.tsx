@@ -11,15 +11,18 @@ import {
   View,
 } from 'react-native';
 import { SUBSCRIPTION_CATEGORIES } from '../../constants/categories';
+import { ProviderPreset, filterProviderPresets } from '../../constants/providers';
 import type { Cycle, SubscriptionCategory } from '../../types/subscription';
 import { BILLING_CYCLES } from '../../utils/subscriptionFormHelpers';
 
 interface Props {
+  isEdit: boolean;
   name: string;
   price: string;
   cycle: Cycle;
   category: SubscriptionCategory;
   isTrial: boolean;
+  onSelectProvider: (preset: ProviderPreset) => void;
   onChangeName: (value: string) => void;
   onChangePrice: (value: string) => void;
   onChangeCycle: (value: Cycle) => void;
@@ -28,20 +31,45 @@ interface Props {
 }
 
 export function SubscriptionBasicsSection({
+  isEdit,
   name,
   price,
   cycle,
   category,
   isTrial,
+  onSelectProvider,
   onChangeName,
   onChangePrice,
   onChangeCycle,
   onChangeCategory,
   onToggleTrial,
 }: Props) {
+  const providerMatches = isEdit ? [] : filterProviderPresets(name);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Subscription Details</Text>
+      {!isEdit && providerMatches.length > 0 && (
+        <View style={styles.providerBlock}>
+          <Text style={styles.fieldLabel}>Quick fill provider (optional)</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.categoryScroll}
+          >
+            {providerMatches.map((preset) => (
+              <TouchableOpacity
+                key={preset.id}
+                style={styles.providerChip}
+                onPress={() => onSelectProvider(preset)}
+              >
+                <Text style={styles.providerChipText}>{preset.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
       <View style={styles.row}>
         <TextInput
           style={[styles.input, { flex: 2 }]}
@@ -148,6 +176,16 @@ const styles = StyleSheet.create({
   chipText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
   chipTextActive: { color: '#0f172a' },
   categoryBlock: { gap: 6 },
+  providerBlock: { gap: 6 },
+  providerChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#38bdf8',
+  },
+  providerChipText: { color: '#e0f2fe', fontSize: 12, fontWeight: '600' },
   fieldLabel: { color: '#94a3b8', fontSize: 12, fontWeight: '600' },
   categoryScroll: { gap: 6, paddingRight: 4 },
   categoryChip: {
