@@ -29,20 +29,35 @@ import {
   CalendarDuration,
   Cycle,
   DEFAULT_USER_SETTINGS,
+  REMINDER_LEAD_DAYS_OPTIONS,
+  ReminderLeadDays,
   Subscription,
+  SubscriptionCategory,
   UserSettings,
   normalizeCalendarDuration,
+  normalizeCategory,
   normalizeHHMM,
+  normalizeReminderLeadDays,
   normalizeUserSettings,
 } from '../types/subscription';
 
 export {
   DEFAULT_USER_SETTINGS,
+  REMINDER_LEAD_DAYS_OPTIONS,
   normalizeCalendarDuration,
+  normalizeCategory,
   normalizeHHMM,
+  normalizeReminderLeadDays,
   normalizeUserSettings,
 };
-export type { CalendarDuration, Cycle, Subscription, UserSettings };
+export type {
+  CalendarDuration,
+  Cycle,
+  ReminderLeadDays,
+  Subscription,
+  SubscriptionCategory,
+  UserSettings,
+};
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -158,6 +173,7 @@ export async function upsertCloudSubscription(sub: Subscription) {
     name: sub.name,
     price: sub.price,
     cycle: sub.cycle,
+    category: sub.category,
     nextBillingDate: sub.nextBillingDate,
     renewalDate: sub.renewalDate,
     minTermMonths: sub.minTermMonths,
@@ -165,9 +181,15 @@ export async function upsertCloudSubscription(sub: Subscription) {
     trackCancellation: sub.trackCancellation,
     isTrial: sub.isTrial,
     trialEndDate: sub.trialEndDate,
+    cancelUrl: sub.cancelUrl,
+    notes: sub.notes,
+    contractEndDate: sub.contractEndDate,
+    archived: sub.archived,
     notificationsEnabled: sub.notificationsEnabled,
+    reminderLeadDays: sub.reminderLeadDays,
     customReminderDate: sub.customReminderDate,
     reminderTime: sub.reminderTime,
+    chargeReminderEnabled: sub.chargeReminderEnabled,
     calendarTime: sub.calendarTime,
     calendarDuration: sub.calendarDuration,
     canceled: sub.canceled,
@@ -186,12 +208,15 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
   return snap.docs.map((docSnap) => {
     const data = docSnap.data();
     const renewalDate = String(data.renewalDate ?? '');
+    const isTrial = Number(data.isTrial ?? 0);
+    const defaultLead = isTrial === 1 ? 3 : 7;
     return {
       id: docSnap.id,
       userId,
       name: String(data.name ?? ''),
       price: Number(data.price ?? 0),
       cycle: (data.cycle as Cycle) ?? 'monthly',
+      category: normalizeCategory(data.category),
       nextBillingDate: String(data.nextBillingDate ?? renewalDate),
       renewalDate,
       minTermMonths:
@@ -201,16 +226,23 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
       noticeDays: Number(data.noticeDays ?? 0),
       trackCancellation:
         data.trackCancellation === undefined ? 1 : Number(data.trackCancellation),
-      isTrial: Number(data.isTrial ?? 0),
+      isTrial,
       trialEndDate: data.trialEndDate ? String(data.trialEndDate) : null,
+      cancelUrl: data.cancelUrl ? String(data.cancelUrl) : null,
+      notes: data.notes ? String(data.notes) : null,
+      contractEndDate: data.contractEndDate ? String(data.contractEndDate) : null,
+      archived: Number(data.archived ?? 0),
       notificationsEnabled:
         data.notificationsEnabled === undefined ? 1 : Number(data.notificationsEnabled),
+      reminderLeadDays: normalizeReminderLeadDays(data.reminderLeadDays, defaultLead),
       customReminderDate: data.customReminderDate ? String(data.customReminderDate) : null,
       reminderTime: normalizeHHMM(data.reminderTime, DEFAULT_USER_SETTINGS.defaultReminderTime),
+      chargeReminderEnabled: Number(data.chargeReminderEnabled ?? 0),
       calendarTime: normalizeHHMM(data.calendarTime, DEFAULT_USER_SETTINGS.defaultCalendarTime),
       calendarDuration: normalizeCalendarDuration(data.calendarDuration),
       canceled: Number(data.canceled ?? 0),
       notificationId: null,
+      chargeNotificationId: null,
       calendarEventId: null,
     };
   });
