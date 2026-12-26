@@ -4,7 +4,11 @@ import * as Crypto from 'expo-crypto';
 import type { User } from 'firebase/auth';
 import type { Subscription, UserSettings } from '../types/subscription';
 import type { SubscriptionFormValues } from '../utils/subscriptionFormHelpers';
-import { getEffectiveDeadlineYMD, hasCancellationTracking } from '../utils/subscriptionMath';
+import {
+  getEffectiveDeadlineYMD,
+  hasCancellationTracking,
+  shouldAutoArchive,
+} from '../utils/subscriptionMath';
 import { deleteCalendarEvent, upsertCalendarEvent } from './calendar';
 import {
   deleteAuthUser,
@@ -17,26 +21,66 @@ import {
   upsertCloudSubscription,
 } from './firebase';
 import {
+  addPendingDelete,
   clearLocalSubscriptionsForUser,
   deleteLocalSubscription,
   getLocalSubscriptions,
+  getPendingDeleteIds,
+  removePendingDelete,
   saveLocalUserSettings,
-  updateLocalNotificationId,
+  updateLocalNotificationIds,
   upsertLocalSubscription,
 } from './localDb';
 import {
+  cancelAllAlertsForSubscription,
   cancelScheduledNotification,
   rescheduleAllNotifications,
+  scheduleChargeReminder,
   scheduleSubscriptionReminder,
 } from './notifications';
 
-// Pull cloud settings and subs while keeping device-local notification and calendar IDs intact
+// FR-21b: Move any canceled subscriptions whose contract end date has passed into Archive
+export async function runAutoArchiveSweep(userId: string): Promise<Subscription[]> {
+  const currentSubs = getLocalSubscriptions(userId);
+  for (const item of currentSubs) {
+    if (shouldAutoArchive(item)) {
+      await cancelAllAlertsForSubscription(item);
+      await deleteCalendarEvent(item.calendarEventId);
+      const archivedSub: Subscription = {
+        ...item,
+        archived: 1,
+        notificationId: null,
+        chargeNotificationId: null,
+        calendarEventId: null,
+      };
+      upsertLocalSubscription(archivedSub);
+      try {
+        await upsertCloudSubscription(archivedSub);
+      } catch {}
+    }
+  }
+  return getLocalSubscriptions(userId);
+}
+
+// Replay offline-delete tombstones, pull cloud data without resurrecting deletes, and reschedule alerts
 export async function syncUserDataFromCloud(
   userId: string,
   fallbackSettings: UserSettings
 ): Promise<{ subscriptions: Subscription[]; settings: UserSettings; syncNote: string }> {
   try {
     let activeSettings = fallbackSettings;
+
+    // Retry any queued offline deletes before pulling from Firestore (HLD §2.3)
+    const pendingDeletes = getPendingDeleteIds(userId);
+    const stillPending = new Set<string>();
+    for (const deletedId of pendingDeletes) {
+      try {
+        await deleteCloudSubscription(deletedId);
+        removePendingDelete(deletedId);
+      } catch {
+        stillPending.add(deletedId);
+      }
+    }
 
     const cloudSettings = await fetchUserSettings(userId);
     if (cloudSettings) {
@@ -48,19 +92,21 @@ export async function syncUserDataFromCloud(
     const localMap = new Map(getLocalSubscriptions(userId).map((row) => [row.id, row]));
 
     for (const item of cloudSubs) {
+      if (stillPending.has(item.id)) continue;
       const existing = localMap.get(item.id);
       upsertLocalSubscription({
         ...item,
         userId,
         notificationId: existing?.notificationId ?? null,
+        chargeNotificationId: existing?.chargeNotificationId ?? null,
         calendarEventId: existing?.calendarEventId ?? null,
       });
     }
 
-    const merged = getLocalSubscriptions(userId);
-    const rescheduled = await rescheduleAllNotifications(merged, activeSettings);
-    for (const [id, notifId] of rescheduled.entries()) {
-      updateLocalNotificationId(id, notifId);
+    const afterArchive = await runAutoArchiveSweep(userId);
+    const rescheduled = await rescheduleAllNotifications(afterArchive, activeSettings);
+    for (const [id, ids] of rescheduled.entries()) {
+      updateLocalNotificationIds(id, ids.notificationId, ids.chargeNotificationId);
     }
 
     return {
@@ -70,7 +116,7 @@ export async function syncUserDataFromCloud(
     };
   } catch {
     return {
-      subscriptions: getLocalSubscriptions(userId),
+      subscriptions: await runAutoArchiveSweep(userId),
       settings: fallbackSettings,
       syncNote: 'Offline Mode (Cached)',
     };
@@ -87,9 +133,17 @@ export async function saveSubscriptionWithAlerts(
   const id = existing ? existing.id : Crypto.randomUUID();
   const canceled = existing ? existing.canceled : 0;
 
-  if (existing?.notificationId) {
-    await cancelScheduledNotification(existing.notificationId);
+  if (existing) {
+    await cancelAllAlertsForSubscription(existing);
   }
+
+  const baseArchived = existing ? existing.archived : 0;
+  const shouldArchiveNow = shouldAutoArchive({
+    canceled,
+    archived: baseArchived,
+    contractEndDate: values.contractEndDate,
+  });
+  const archived = canceled === 1 && (baseArchived === 1 || shouldArchiveNow) ? 1 : 0;
 
   const draftSub: Subscription = {
     id,
@@ -97,6 +151,7 @@ export async function saveSubscriptionWithAlerts(
     name: values.name,
     price: values.price,
     cycle: values.cycle,
+    category: values.category,
     nextBillingDate: values.nextBillingDate,
     renewalDate: values.renewalDate,
     minTermMonths: values.minTermMonths,
@@ -104,24 +159,31 @@ export async function saveSubscriptionWithAlerts(
     trackCancellation: values.trackCancellation,
     isTrial: values.isTrial,
     trialEndDate: values.trialEndDate,
+    cancelUrl: values.cancelUrl,
+    notes: values.notes,
+    contractEndDate: values.contractEndDate,
+    archived,
     notificationsEnabled: values.notificationsEnabled,
+    reminderLeadDays: values.reminderLeadDays,
     customReminderDate: values.customReminderDate,
     reminderTime: values.reminderTime,
+    chargeReminderEnabled: values.chargeReminderEnabled,
     calendarTime: values.calendarTime,
     calendarDuration: values.calendarDuration,
     canceled,
     notificationId: null,
+    chargeNotificationId: null,
     calendarEventId: existing?.calendarEventId ?? null,
   };
 
+  const isActive = canceled === 0 && archived === 0;
   const trackingDeadline = hasCancellationTracking(draftSub);
   const notificationId =
-    canceled === 0 && trackingDeadline
-      ? await scheduleSubscriptionReminder(draftSub, settings)
-      : null;
+    isActive && trackingDeadline ? await scheduleSubscriptionReminder(draftSub, settings) : null;
+  const chargeNotificationId = isActive ? await scheduleChargeReminder(draftSub, settings) : null;
 
   let calendarEventId: string | null = existing?.calendarEventId ?? null;
-  if (canceled === 0 && trackingDeadline && values.syncCalendar) {
+  if (isActive && trackingDeadline && values.syncCalendar) {
     calendarEventId = await upsertCalendarEvent(calendarEventId, {
       subName: draftSub.name,
       subPrice: draftSub.price,
@@ -137,7 +199,12 @@ export async function saveSubscriptionWithAlerts(
     calendarEventId = null;
   }
 
-  const finalSub: Subscription = { ...draftSub, notificationId, calendarEventId };
+  const finalSub: Subscription = {
+    ...draftSub,
+    notificationId,
+    chargeNotificationId,
+    calendarEventId,
+  };
   upsertLocalSubscription(finalSub);
 
   let syncNote = 'Synced (EU Cloud)';
@@ -164,7 +231,7 @@ export async function toggleSubscriptionNotifications(
     notificationId: null,
   };
 
-  if (nextEnabled === 1 && updatedSub.canceled === 0) {
+  if (nextEnabled === 1 && updatedSub.canceled === 0 && updatedSub.archived === 0) {
     updatedSub.notificationId = await scheduleSubscriptionReminder(updatedSub, settings);
   }
 
@@ -180,38 +247,67 @@ export async function toggleSubscriptionNotifications(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
-// Marking canceled removes device alerts and calendar events; reactivating recreates them
+// Marking canceled removes alerts/calendar and optionally records contract end date (FR-21a/b)
 export async function toggleSubscriptionCanceledState(
   userId: string,
   sub: Subscription,
-  settings: UserSettings
+  settings: UserSettings,
+  contractEndDate?: string | null
 ): Promise<{ subscriptions: Subscription[]; syncNote?: string }> {
   const nextCanceled = sub.canceled ? 0 : 1;
-  let updatedSub: Subscription = { ...sub, canceled: nextCanceled };
+  let updatedSub: Subscription;
 
   if (nextCanceled === 1) {
-    await cancelScheduledNotification(sub.notificationId);
+    await cancelAllAlertsForSubscription(sub);
     await deleteCalendarEvent(sub.calendarEventId);
-    updatedSub = { ...updatedSub, notificationId: null, calendarEventId: null };
+    const nextEndDate = contractEndDate !== undefined ? contractEndDate : sub.contractEndDate;
+    const autoArchived = shouldAutoArchive({
+      canceled: 1,
+      archived: 0,
+      contractEndDate: nextEndDate,
+    })
+      ? 1
+      : 0;
+    updatedSub = {
+      ...sub,
+      canceled: 1,
+      archived: autoArchived,
+      contractEndDate: nextEndDate,
+      notificationId: null,
+      chargeNotificationId: null,
+      calendarEventId: null,
+    };
   } else {
-    const trackingDeadline = hasCancellationTracking(updatedSub);
+    const reactivatedBase: Subscription = {
+      ...sub,
+      canceled: 0,
+      archived: 0,
+      contractEndDate: null,
+    };
+    const trackingDeadline = hasCancellationTracking(reactivatedBase);
     const notificationId = trackingDeadline
-      ? await scheduleSubscriptionReminder(updatedSub, settings)
+      ? await scheduleSubscriptionReminder(reactivatedBase, settings)
       : null;
+    const chargeNotificationId = await scheduleChargeReminder(reactivatedBase, settings);
     let calendarEventId: string | null = null;
     if (trackingDeadline && settings.defaultSyncCalendar) {
       calendarEventId = await upsertCalendarEvent(null, {
-        subName: updatedSub.name,
-        subPrice: updatedSub.price,
-        eventDateYMD: getEffectiveDeadlineYMD(updatedSub),
-        startTime: updatedSub.calendarTime,
-        durationMins: updatedSub.calendarDuration,
-        isTrial: updatedSub.isTrial === 1,
-        trialEndDate: updatedSub.trialEndDate,
-        renewalDate: updatedSub.renewalDate,
+        subName: reactivatedBase.name,
+        subPrice: reactivatedBase.price,
+        eventDateYMD: getEffectiveDeadlineYMD(reactivatedBase),
+        startTime: reactivatedBase.calendarTime,
+        durationMins: reactivatedBase.calendarDuration,
+        isTrial: reactivatedBase.isTrial === 1,
+        trialEndDate: reactivatedBase.trialEndDate,
+        renewalDate: reactivatedBase.renewalDate,
       });
     }
-    updatedSub = { ...updatedSub, notificationId, calendarEventId };
+    updatedSub = {
+      ...reactivatedBase,
+      notificationId,
+      chargeNotificationId,
+      calendarEventId,
+    };
   }
 
   upsertLocalSubscription(updatedSub);
@@ -226,18 +322,21 @@ export async function toggleSubscriptionCanceledState(
   return { subscriptions: getLocalSubscriptions(userId), syncNote };
 }
 
+// Delete locally and queue a tombstone if offline so pull-sync never resurrects the deleted sub (HLD §2.3)
 export async function deleteSubscriptionCompletely(
   userId: string,
   sub: Subscription
 ): Promise<{ subscriptions: Subscription[]; syncNote?: string }> {
-  await cancelScheduledNotification(sub.notificationId);
+  await cancelAllAlertsForSubscription(sub);
   await deleteCalendarEvent(sub.calendarEventId);
   deleteLocalSubscription(sub.id);
 
   let syncNote: string | undefined;
   try {
     await deleteCloudSubscription(sub.id);
+    removePendingDelete(sub.id);
   } catch {
+    addPendingDelete(userId, sub.id);
     syncNote = 'Deleted Locally (Offline)';
   }
 
@@ -253,8 +352,8 @@ export async function updateUserSettingsAndReminders(
 
   const currentSubs = getLocalSubscriptions(userId);
   const rescheduled = await rescheduleAllNotifications(currentSubs, nextSettings);
-  for (const [id, notifId] of rescheduled.entries()) {
-    updateLocalNotificationId(id, notifId);
+  for (const [id, ids] of rescheduled.entries()) {
+    updateLocalNotificationIds(id, ids.notificationId, ids.chargeNotificationId);
   }
 
   let syncNote = 'Synced (EU Cloud)';
@@ -276,7 +375,7 @@ export async function eraseUserAccountAndLocalData(
   await reauthenticateUser(user, password);
   await deleteCloudUserData(user.uid);
   for (const item of subs) {
-    await cancelScheduledNotification(item.notificationId);
+    await cancelAllAlertsForSubscription(item);
     await deleteCalendarEvent(item.calendarEventId);
   }
   clearLocalSubscriptionsForUser(user.uid);
