@@ -5,6 +5,7 @@ import {
   DEFAULT_USER_SETTINGS,
   Subscription,
   UserSettings,
+  normalizeAnchorDay,
   normalizeCalendarDuration,
   normalizeCategory,
   normalizeHHMM,
@@ -24,6 +25,8 @@ db.execSync(`
     category TEXT NOT NULL DEFAULT 'other',
     nextBillingDate TEXT,
     renewalDate TEXT NOT NULL,
+    billingAnchorDay INTEGER,
+    renewalAnchorDay INTEGER,
     minTermMonths INTEGER,
     noticeDays INTEGER NOT NULL,
     trackCancellation INTEGER NOT NULL DEFAULT 1,
@@ -66,6 +69,8 @@ const existingCols = new Set(
 const migrations: [string, string][] = [
   ['category', "ALTER TABLE subscriptions ADD COLUMN category TEXT NOT NULL DEFAULT 'other';"],
   ['nextBillingDate', 'ALTER TABLE subscriptions ADD COLUMN nextBillingDate TEXT;'],
+  ['billingAnchorDay', 'ALTER TABLE subscriptions ADD COLUMN billingAnchorDay INTEGER;'],
+  ['renewalAnchorDay', 'ALTER TABLE subscriptions ADD COLUMN renewalAnchorDay INTEGER;'],
   ['minTermMonths', 'ALTER TABLE subscriptions ADD COLUMN minTermMonths INTEGER;'],
   [
     'trackCancellation',
@@ -120,6 +125,8 @@ interface RawSubscriptionRow {
   category: string | null;
   nextBillingDate: string | null;
   renewalDate: string;
+  billingAnchorDay: number | null;
+  renewalAnchorDay: number | null;
   minTermMonths: number | null;
   noticeDays: number;
   trackCancellation: number | null;
@@ -146,6 +153,7 @@ interface RawSubscriptionRow {
 function hydrateRow(row: RawSubscriptionRow): Subscription {
   const isTrial = Number(row.isTrial ?? 0);
   const defaultLead = isTrial === 1 ? 3 : 7;
+  const nextBillingDate = row.nextBillingDate || row.renewalDate;
   return {
     id: row.id,
     userId: row.userId,
@@ -153,8 +161,10 @@ function hydrateRow(row: RawSubscriptionRow): Subscription {
     price: Number(row.price ?? 0),
     cycle: row.cycle ?? 'monthly',
     category: normalizeCategory(row.category),
-    nextBillingDate: row.nextBillingDate || row.renewalDate,
+    nextBillingDate,
     renewalDate: row.renewalDate,
+    billingAnchorDay: normalizeAnchorDay(row.billingAnchorDay, nextBillingDate),
+    renewalAnchorDay: normalizeAnchorDay(row.renewalAnchorDay, row.renewalDate),
     minTermMonths:
       row.minTermMonths === null || row.minTermMonths === undefined
         ? null
@@ -198,11 +208,12 @@ export function getLocalSubscriptions(userId: string): Subscription[] {
 export function upsertLocalSubscription(sub: Subscription): void {
   db.runSync(
     `INSERT OR REPLACE INTO subscriptions
-     (id, userId, name, price, cycle, category, nextBillingDate, renewalDate, minTermMonths, noticeDays,
+     (id, userId, name, price, cycle, category, nextBillingDate, renewalDate, billingAnchorDay,
+      renewalAnchorDay, minTermMonths, noticeDays,
       trackCancellation, isTrial, trialEndDate, cancelUrl, notes, contractEndDate, archived,
       notificationsEnabled, reminderLeadDays, customReminderDate, reminderTime, chargeReminderEnabled,
       calendarTime, calendarDuration, canceled, notificationId, chargeNotificationId, calendarEventId)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       sub.id,
       sub.userId,
@@ -212,6 +223,8 @@ export function upsertLocalSubscription(sub: Subscription): void {
       sub.category,
       sub.nextBillingDate,
       sub.renewalDate,
+      sub.billingAnchorDay,
+      sub.renewalAnchorDay,
       sub.minTermMonths,
       sub.noticeDays,
       sub.trackCancellation,

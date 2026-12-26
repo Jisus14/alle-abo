@@ -44,6 +44,9 @@ export interface Subscription {
   category: SubscriptionCategory;
   nextBillingDate: string;
   renewalDate: string;
+  // Original day-of-month (1-31) preserved so short months/non-leap Febs overflow to the 1st (e.g. Mar 1) and later return to e.g. the 30th
+  billingAnchorDay: number | null;
+  renewalAnchorDay: number | null;
   minTermMonths: number | null;
   noticeDays: number;
   trackCancellation: number;
@@ -75,6 +78,25 @@ const VALID_CATEGORIES = new Set<SubscriptionCategory>([
   'mobile',
   'other',
 ]);
+
+export function extractDayFromYMD(ymd: string | null | undefined): number | null {
+  if (typeof ymd !== 'string') return null;
+  const match = /^\d{4}-\d{2}-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const day = Number(match[1]);
+  return Number.isInteger(day) && day >= 1 && day <= 31 ? day : null;
+}
+
+export function normalizeAnchorDay(
+  value: unknown,
+  fallbackYMD?: string | null
+): number | null {
+  const num = Number(value);
+  if (Number.isInteger(num) && num >= 1 && num <= 31) {
+    return num;
+  }
+  return extractDayFromYMD(fallbackYMD);
+}
 
 export function normalizeCategory(value: unknown): SubscriptionCategory {
   if (typeof value === 'string') {

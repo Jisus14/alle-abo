@@ -1,12 +1,13 @@
 // Draft builders, validation, and toggle state helpers for the subscription form modal.
 
-import type {
-  CalendarDuration,
-  Cycle,
-  ReminderLeadDays,
-  Subscription,
-  SubscriptionCategory,
-  UserSettings,
+import {
+  extractDayFromYMD,
+  type CalendarDuration,
+  type Cycle,
+  type ReminderLeadDays,
+  type Subscription,
+  type SubscriptionCategory,
+  type UserSettings,
 } from '../types/subscription';
 import {
   defaultRenewalDate,
@@ -31,6 +32,8 @@ export interface SubscriptionFormValues {
   category: SubscriptionCategory;
   nextBillingDate: string;
   renewalDate: string;
+  billingAnchorDay: number | null;
+  renewalAnchorDay: number | null;
   minTermMonths: number | null;
   noticeDays: number;
   trackCancellation: number;
@@ -59,6 +62,10 @@ export interface SubscriptionFormDraft {
   trialEndDate: string;
   renewalDate: string;
   nextBillingDate: string;
+  initialNextBillingDate: string | null;
+  initialRenewalDate: string | null;
+  initialBillingAnchorDay: number | null;
+  initialRenewalAnchorDay: number | null;
   minTermMonths: string;
   noticeDays: string;
   cancelUrl: string;
@@ -103,6 +110,10 @@ export function buildInitialSubscriptionFormDraft(
       trialEndDate: initialSubscription.trialEndDate || defaultTrialEndDate(),
       renewalDate: initialSubscription.renewalDate,
       nextBillingDate: initialSubscription.nextBillingDate || initialSubscription.renewalDate,
+      initialNextBillingDate: initialSubscription.nextBillingDate || initialSubscription.renewalDate,
+      initialRenewalDate: initialSubscription.renewalDate,
+      initialBillingAnchorDay: initialSubscription.billingAnchorDay,
+      initialRenewalAnchorDay: initialSubscription.renewalAnchorDay,
       minTermMonths:
         initialSubscription.minTermMonths !== null
           ? String(initialSubscription.minTermMonths)
@@ -137,6 +148,10 @@ export function buildInitialSubscriptionFormDraft(
     trialEndDate: defTrial,
     renewalDate: defRenewal,
     nextBillingDate: defRenewal,
+    initialNextBillingDate: null,
+    initialRenewalDate: null,
+    initialBillingAnchorDay: null,
+    initialRenewalAnchorDay: null,
     minTermMonths: '',
     noticeDays: '14',
     cancelUrl: '',
@@ -244,6 +259,17 @@ export function validateSubscriptionFormDraft(
   }
 
   const trimmedNotes = draft.notes.trim();
+  // Keep the saved anchor day (e.g. 30th) if the user edited unrelated fields while showing an overflowed 1st
+  const billingAnchorDay =
+    draft.initialNextBillingDate === effectiveNextBilling &&
+    draft.initialBillingAnchorDay !== null
+      ? draft.initialBillingAnchorDay
+      : extractDayFromYMD(effectiveNextBilling);
+  const renewalAnchorDay =
+    draft.initialRenewalDate === effectiveRenewal &&
+    draft.initialRenewalAnchorDay !== null
+      ? draft.initialRenewalAnchorDay
+      : extractDayFromYMD(effectiveRenewal);
 
   return {
     ok: true,
@@ -254,6 +280,8 @@ export function validateSubscriptionFormDraft(
       category: draft.category,
       nextBillingDate: effectiveNextBilling,
       renewalDate: effectiveRenewal,
+      billingAnchorDay,
+      renewalAnchorDay,
       minTermMonths: parsedMinTerm,
       noticeDays: showCancellationControls ? parsedNotice : 0,
       trackCancellation: showCancellationControls ? 1 : 0,

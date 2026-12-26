@@ -34,6 +34,7 @@ import {
   Subscription,
   SubscriptionCategory,
   UserSettings,
+  normalizeAnchorDay,
   normalizeCalendarDuration,
   normalizeCategory,
   normalizeHHMM,
@@ -44,6 +45,7 @@ import {
 export {
   DEFAULT_USER_SETTINGS,
   REMINDER_LEAD_DAYS_OPTIONS,
+  normalizeAnchorDay,
   normalizeCalendarDuration,
   normalizeCategory,
   normalizeHHMM,
@@ -176,6 +178,8 @@ export async function upsertCloudSubscription(sub: Subscription) {
     category: sub.category,
     nextBillingDate: sub.nextBillingDate,
     renewalDate: sub.renewalDate,
+    billingAnchorDay: sub.billingAnchorDay,
+    renewalAnchorDay: sub.renewalAnchorDay,
     minTermMonths: sub.minTermMonths,
     noticeDays: sub.noticeDays,
     trackCancellation: sub.trackCancellation,
@@ -208,6 +212,7 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
   return snap.docs.map((docSnap) => {
     const data = docSnap.data();
     const renewalDate = String(data.renewalDate ?? '');
+    const nextBillingDate = String(data.nextBillingDate ?? renewalDate);
     const isTrial = Number(data.isTrial ?? 0);
     const defaultLead = isTrial === 1 ? 3 : 7;
     return {
@@ -217,8 +222,10 @@ export async function fetchCloudSubscriptions(userId: string): Promise<Subscript
       price: Number(data.price ?? 0),
       cycle: (data.cycle as Cycle) ?? 'monthly',
       category: normalizeCategory(data.category),
-      nextBillingDate: String(data.nextBillingDate ?? renewalDate),
+      nextBillingDate,
       renewalDate,
+      billingAnchorDay: normalizeAnchorDay(data.billingAnchorDay, nextBillingDate),
+      renewalAnchorDay: normalizeAnchorDay(data.renewalAnchorDay, renewalDate),
       minTermMonths:
         data.minTermMonths === null || data.minTermMonths === undefined
           ? null

@@ -1,7 +1,7 @@
 // Pure date, cost, deadline, auto-archive, URL, and reminder math in local timezone.
 
 import type { Cycle, ReminderLeadDays, Subscription } from '../types/subscription';
-import { normalizeHHMM } from '../types/subscription';
+import { extractDayFromYMD, normalizeHHMM } from '../types/subscription';
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -74,6 +74,141 @@ export function shiftYMD(
     result.setDate(result.getDate() + offset.days);
   }
   return formatLocalYMD(result);
+}
+
+/**
+ * Resolves a saved anchor day-of-month (e.g. the 30th) inside a target month.
+ * If the month has fewer days (including non-leap February with 28 days vs. leap years with 29),
+ * the date overflows to the 1st of the following month (e.g. Feb 30 -> Mar 1, Apr 31 -> May 1)
+ * while the caller keeps the original anchorDay saved so later months return to the 30th/31st.
+ */
+export function resolveAnchoredMonthDate(
+  year: number,
+  monthIndex: number,
+  anchorDay: number
+): string {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  if (anchorDay <= daysInMonth) {
+    return formatLocalYMD(new Date(year, monthIndex, anchorDay, 12, 0, 0, 0));
+  }
+  // Overflow to the 1st of the next month instead of clamping to the 28th/29th/30th
+  return formatLocalYMD(new Date(year, monthIndex + 1, 1, 12, 0, 0, 0));
+}
+
+// Detects when a date on the 1st is actually an overflow from the previous shorter month
+// (e.g. 2026-03-01 with anchorDay=30 logically belongs to Feb 2026 so +1 month lands on Mar 30, not Apr 30)
+function getLogicalCycleMonth(
+  ymd: string,
+  anchorDay: number
+): { year: number; monthIndex: number } {
+  const [year, month, day] = ymd.split('-').map(Number);
+  const monthIndex = month - 1;
+  if (day === 1) {
+    const daysInPreviousMonth = new Date(year, monthIndex, 0).getDate();
+    if (anchorDay > daysInPreviousMonth) {
+      const prevMonth = new Date(year, monthIndex - 1, 1, 12, 0, 0, 0);
+      return { year: prevMonth.getFullYear(), monthIndex: prevMonth.getMonth() };
+    }
+  }
+  return { year, monthIndex };
+}
+
+/**
+ * Advances a recurring billing/renewal date by one billing cycle using the saved anchorDay.
+ * - Weekly adds 7 days directly.
+ * - Monthly/Quarterly/Yearly preserve the original anchorDay (e.g. always the 30th):
+ *   when a shorter month or non-leap February cannot fit the day, it lands on the 1st of the
+ *   next month (e.g. Mar 1st) and automatically returns to the saved anchor day in the next
+ *   month that has enough days (e.g. Mar 30th; Feb 29th returns on leap years).
+ */
+export function advanceAnchoredCycleYMD(
+  currentYMD: string,
+  cycle: Cycle,
+  anchorDay?: number | null
+): string {
+  if (!isValidYMD(currentYMD)) return currentYMD;
+  if (cycle === 'weekly') {
+    return addDaysYMD(currentYMD, 7);
+  }
+
+  const effectiveAnchor =
+    anchorDay && Number.isInteger(anchorDay) && anchorDay >= 1 && anchorDay <= 31
+      ? anchorDay
+      : (extractDayFromYMD(currentYMD) ?? 1);
+
+  const monthsToAdd = cycle === 'monthly' ? 1 : cycle === 'quarterly' ? 3 : 12;
+  const { year, monthIndex } = getLogicalCycleMonth(currentYMD, effectiveAnchor);
+  const targetMonth = new Date(year, monthIndex + monthsToAdd, 1, 12, 0, 0, 0);
+  return resolveAnchoredMonthDate(
+    targetMonth.getFullYear(),
+    targetMonth.getMonth(),
+    effectiveAnchor
+  );
+}
+
+/**
+ * Automatically rolls active recurring subscriptions forward once their billing or
+ * cancellation deadline date has passed, keeping billingAnchorDay/renewalAnchorDay intact.
+ * Free trials, canceled subscriptions, and archived subscriptions are left untouched.
+ */
+export function rollSubscriptionForward(
+  sub: Subscription,
+  now: Date = new Date()
+): { subscription: Subscription; changed: boolean } {
+  if (sub.canceled === 1 || sub.archived === 1 || sub.isTrial === 1) {
+    return { subscription: sub, changed: false };
+  }
+
+  const todayYMD = formatLocalYMD(now);
+  const billingAnchorDay = sub.billingAnchorDay ?? extractDayFromYMD(sub.nextBillingDate);
+  const renewalAnchorDay = sub.renewalAnchorDay ?? extractDayFromYMD(sub.renewalDate);
+
+  let nextBilling = sub.nextBillingDate;
+  let guard = 0;
+  while (isValidYMD(nextBilling) && nextBilling < todayYMD && guard < 120) {
+    const advanced = advanceAnchoredCycleYMD(nextBilling, sub.cycle, billingAnchorDay);
+    if (advanced <= nextBilling) break;
+    nextBilling = advanced;
+    guard += 1;
+  }
+
+  let nextRenewal = sub.renewalDate;
+  if (sub.trackCancellation === 1) {
+    guard = 0;
+    while (
+      isValidYMD(nextRenewal) &&
+      (nextRenewal < todayYMD || addDaysYMD(nextRenewal, -(sub.noticeDays || 0)) < todayYMD) &&
+      guard < 120
+    ) {
+      const advanced = advanceAnchoredCycleYMD(nextRenewal, sub.cycle, renewalAnchorDay);
+      if (advanced <= nextRenewal) break;
+      nextRenewal = advanced;
+      guard += 1;
+    }
+  } else {
+    nextRenewal = nextBilling;
+  }
+
+  if (nextBilling === sub.nextBillingDate && nextRenewal === sub.renewalDate) {
+    return { subscription: sub, changed: false };
+  }
+
+  const customReminderDate =
+    sub.customReminderDate && sub.customReminderDate < todayYMD
+      ? null
+      : sub.customReminderDate;
+
+  return {
+    subscription: {
+      ...sub,
+      nextBillingDate: nextBilling,
+      renewalDate: nextRenewal,
+      billingAnchorDay,
+      renewalAnchorDay,
+      customReminderDate,
+    },
+    changed: true,
+  };
 }
 
 export function defaultRenewalDate(now: Date = new Date()): string {
